@@ -36,7 +36,6 @@ enum class ServiceCategory(val label: String) {
     VTU("Data & Utilities"),
     EDUCATION("Exam PINs & Cards"),
     CAC("CAC & Corporate"),
-    GOVERNMENT("E-Gov & Passports"),
     ICT("ICT & Portals")
 }
 
@@ -82,9 +81,7 @@ enum class BillCategoryType(val label: String, val requiresValidation: Boolean, 
     DATA("Data Bundles", false, "Instant (~1.5s)"),
     ELECTRICITY("Electricity Tokens", true, "Instant (~2.0s)"),
     CABLE_TV("Cable TV", true, "Instant (~1.8s)"),
-    EDUCATION("Exam PINs", false, "Instant (~1.0s)"),
-    INTERNET("Internet", true, "Instant (~2.5s)"),
-    BETTING("Betting Wallet", true, "Instant (~1.5s)")
+    EDUCATION("Exam PINs", false, "Instant (~1.0s)")
 }
 
 @Serializable
@@ -123,10 +120,7 @@ enum class VerificationType(val title: String, val category: String, val default
     NIN_DEMOGRAPHY("NIN Demography Lookup (Coming Soon)", "IDENTITY", 600.0),
     BVN("BVN Banking Verification", "IDENTITY", 500.0),
     BVN_PHONE("BVN Phone Retrieval", "IDENTITY", 500.0),
-    CAC("CAC Corporate Verification", "CORPORATE", 500.0),
-    TIN("TIN Tax Verification", "TAX", 500.0),
-    BANK_ACCOUNT("Bank Account Name Inquiry", "IDENTITY", 100.0),
-    PASSPORT("NIS Passport Check", "CREDENTIAL", 1000.0)
+    CAC("CAC Corporate Verification", "CORPORATE", 500.0)
 }
 
 @Serializable
@@ -160,7 +154,8 @@ data class VerificationRecord(
     val fee: Double,
     val status: String = "SUCCESS",
     val providerName: String,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val photoBase64: String = ""
 )
 
 @Serializable

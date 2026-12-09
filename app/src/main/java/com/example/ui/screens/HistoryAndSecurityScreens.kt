@@ -562,9 +562,10 @@ fun SecurityScreen(
                     Text("Credentials & 4-Digit PIN", style = MaterialTheme.typography.titleMedium)
                     OutlinedTextField(
                         value = phoneInput,
-                        onValueChange = { phoneInput = it },
+                        onValueChange = { phoneInput = Formatters.filterNigerianPhoneInput(it) },
                         label = { Text("Phone Number") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        supportingText = { Text("${phoneInput.length}/11 digits • Must start with 0") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -582,9 +583,10 @@ fun SecurityScreen(
                     )
                     OutlinedTextField(
                         value = newPinInput,
-                        onValueChange = { if (it.length <= 4) newPinInput = it },
+                        onValueChange = { newPinInput = Formatters.filterDigits(it, 4) },
                         label = { Text("Set / Change 4-Digit PIN (Optional)") },
                         placeholder = { Text("e.g. 1234") },
+                        supportingText = { Text("${newPinInput.length}/4 digits • Numbers only") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,

@@ -107,6 +107,7 @@ import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.NavyDeep
 import com.example.ui.theme.NavyPrimary
+import com.example.util.Formatters
 
 private data class HeroSlide(
     val drawableRes: Int,
@@ -164,7 +165,7 @@ fun LandingScreen(
         listOf(
             "Are NIN and BVN verifications instant?" to "Yes. SmartLink NG performs real-time identity queries with deterministic tracking IDs, QR verification seals, and downloadable slip previews in seconds.",
             "How does wallet funding work?" to "Each registered account receives a dedicated PalmPay Virtual NUBAN account. Transfers and card top-ups credit your Naira wallet immediately.",
-            "Can I register my Business Name or LTD Company?" to "Yes. Submit Business Name (₦28,000) or Limited Company (₦35,000) filings directly inside the app with live status tracking, or reach our NGO/Annual Returns WhatsApp desk.",
+            "Can I register my Business Name or LTD Company?" to "Yes. Submit Business Name (₦28,000) or Limited Company (₦35,000) filings directly inside the app with live status tracking, or reach our CAC NGO & SCUML WhatsApp desk.",
             "Is my identity data NDPA 2023 compliant?" to "Smart Link Computer Business (CAC RC 9347502) strictly enforces user consent before identity queries and masks stored identifiers."
         )
     }
@@ -378,7 +379,7 @@ fun LandingScreen(
                 LandingFeatureRow(
                     icon = Icons.Default.Business,
                     title = "CAC Verification & Incorporation",
-                    subtitle = "Instant RC/BN checks, TIN validation, Business Name & LTD filings."
+                    subtitle = "Instant RC/BN checks, Business Name & LTD filings."
                 )
                 LandingFeatureRow(
                     icon = Icons.Default.Bolt,
@@ -693,14 +694,15 @@ fun AuthScreen(
                         OutlinedTextField(
                             value = phone,
                             onValueChange = {
-                                phone = it
+                                phone = Formatters.filterNigerianPhoneInput(it)
                                 localError = null
                             },
                             label = { Text("Nigerian Phone Number") },
                             placeholder = { Text("e.g. 08031234567") },
+                            supportingText = { Text("${phone.length}/11 digits • Must start with 0") },
                             leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null) },
                             keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Phone,
+                                keyboardType = KeyboardType.Number,
                                 imeAction = ImeAction.Next
                             ),
                             keyboardActions = KeyboardActions(
@@ -1208,11 +1210,12 @@ fun ForgotPasswordScreen(
                             OutlinedTextField(
                                 value = otpCode,
                                 onValueChange = { input ->
-                                    otpCode = input.filter { it.isLetterOrDigit() }.take(8)
+                                    otpCode = Formatters.filterDigits(input, 6)
                                     errorMsg = null
                                 },
                                 label = { Text("6-Digit OTP Code") },
                                 placeholder = { Text("e.g. 482910") },
+                                supportingText = { Text("${otpCode.length}/6 digits • Numbers only") },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 singleLine = true,
                                 shape = inputShape,
@@ -1343,9 +1346,10 @@ fun ForgotPasswordScreen(
                                 enabled = !isBusy,
                                 onClick = {
                                     errorMsg = null
+                                    val otpCheck = Formatters.validateOtp(otpCode)
                                     when {
-                                        otpCode.trim().length < 4 -> {
-                                            errorMsg = "Enter the 6-digit OTP code sent to your email."
+                                        !otpCheck.valid -> {
+                                            errorMsg = otpCheck.error
                                         }
                                         newPassword.length < 6 -> {
                                             errorMsg = "New password must be at least 6 characters."

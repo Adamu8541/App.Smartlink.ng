@@ -303,8 +303,12 @@ fun WalletFundingScreen(
                 ) {
                     OutlinedTextField(
                         value = amountInput,
-                        onValueChange = { amountInput = it },
+                        onValueChange = {
+                            amountInput = Formatters.filterDigits(it, 7)
+                            errorMsg = null
+                        },
                         label = { Text("Amount to Fund (₦)") },
+                        supportingText = { Text("Numbers only • Minimum ₦100") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier
@@ -372,9 +376,13 @@ fun WalletFundingScreen(
 
                         OutlinedTextField(
                             value = cardNumber,
-                            onValueChange = { if (it.length <= 19) cardNumber = it },
+                            onValueChange = {
+                                cardNumber = Formatters.filterDigits(it, 16)
+                                errorMsg = null
+                            },
                             label = { Text("Card Number (16 digits)") },
-                            placeholder = { Text("5399 8300 0000 1234") },
+                            placeholder = { Text("5399830000001234") },
+                            supportingText = { Text("${cardNumber.length}/16 digits • Numbers only") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
                             modifier = Modifier
@@ -384,9 +392,14 @@ fun WalletFundingScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedTextField(
                                 value = cardExpiry,
-                                onValueChange = { if (it.length <= 5) cardExpiry = it },
+                                onValueChange = {
+                                    cardExpiry = Formatters.formatExpiryInput(it, cardExpiry)
+                                    errorMsg = null
+                                },
                                 label = { Text("Expiry (MM/YY)") },
                                 placeholder = { Text("08/28") },
+                                supportingText = { Text("4 digits (MM/YY)") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 singleLine = true,
                                 modifier = Modifier
                                     .weight(1f)
@@ -394,9 +407,13 @@ fun WalletFundingScreen(
                             )
                             OutlinedTextField(
                                 value = cardCvv,
-                                onValueChange = { if (it.length <= 3) cardCvv = it },
+                                onValueChange = {
+                                    cardCvv = Formatters.filterDigits(it, 3)
+                                    errorMsg = null
+                                },
                                 label = { Text("CVV") },
                                 placeholder = { Text("123") },
+                                supportingText = { Text("${cardCvv.length}/3 digits") },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                                 singleLine = true,
                                 modifier = Modifier
@@ -430,9 +447,9 @@ fun WalletFundingScreen(
                                 return@Button
                             }
                             if (fundingTab == 1) {
-                                val rawCard = cardNumber.filter { it.isDigit() }
-                                if (rawCard.length < 12 || cardExpiry.length < 4 || cardCvv.length < 3) {
-                                    errorMsg = "Enter complete debit card number, expiry, and CVV."
+                                val cardCheck = Formatters.validateCardDetails(cardNumber, cardExpiry, cardCvv)
+                                if (!cardCheck.valid) {
+                                    errorMsg = cardCheck.error
                                     return@Button
                                 }
                             }

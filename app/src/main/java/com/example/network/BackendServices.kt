@@ -304,7 +304,8 @@ interface SmartLinkBackendApi {
     suspend fun verifyNin(
         @Header("Authorization") bearer: String,
         @Header("X-Idempotency-Key") idempotencyKey: String,
-        @Body body: NinVerifyApiRequest
+        @Body body: NinVerifyApiRequest,
+        @Header("x-user-id") userIdHeader: String? = null
     ): Response<JsonObject>
 
     @POST("api/v1/vnin/verify")
@@ -318,14 +319,16 @@ interface SmartLinkBackendApi {
     suspend fun verifyBvn(
         @Header("Authorization") bearer: String,
         @Header("X-Idempotency-Key") idempotencyKey: String,
-        @Body body: BvnVerifyApiRequest
+        @Body body: BvnVerifyApiRequest,
+        @Header("x-user-id") userIdHeader: String? = null
     ): Response<JsonObject>
 
     @POST("api/v1/cac/verify")
     suspend fun verifyCac(
         @Header("Authorization") bearer: String,
         @Header("X-Idempotency-Key") idempotencyKey: String,
-        @Body body: CacVerifyApiRequest
+        @Body body: CacVerifyApiRequest,
+        @Header("x-user-id") userIdHeader: String? = null
     ): Response<JsonObject>
 
     @POST("api/v1/tin/verify")

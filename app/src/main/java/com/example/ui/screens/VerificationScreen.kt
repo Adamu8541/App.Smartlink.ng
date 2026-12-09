@@ -1,9 +1,12 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -23,23 +26,22 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -55,13 +57,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.data.CatalogData
 import com.example.model.VerificationType
 import com.example.ui.SmartLinkViewModel
@@ -73,7 +81,6 @@ import com.example.util.Formatters
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VerificationScreen(
     initialServiceId: String,
@@ -93,8 +100,6 @@ fun VerificationScreen(
             "id_bvn_ver", "id_premium_slip" -> VerificationType.BVN
             "id_bvn_retrieval" -> VerificationType.BVN_PHONE
             "id_cac_verification" -> VerificationType.CAC
-            "id_tin_verification" -> VerificationType.TIN
-            "id_bank_account_verification" -> VerificationType.BANK_ACCOUNT
             else -> VerificationType.NIN
         }
     }
@@ -104,8 +109,6 @@ fun VerificationScreen(
     var extraName by remember { mutableStateOf("") }
     var extraGender by remember { mutableStateOf("Male") }
     var extraDob by remember { mutableStateOf("15-04-1994") }
-    var selectedBank by remember { mutableStateOf(CatalogData.nigerianBanks.first()) }
-    var bankDropdownExpanded by remember { mutableStateOf(false) }
 
     val slipOptions = remember(selectedType, initialServiceId) {
         when {
@@ -131,13 +134,23 @@ fun VerificationScreen(
     var isProcessing by remember { mutableStateOf(false) }
     var stepIndex by remember { mutableIntStateOf(0) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var showExpandedPreview by remember { mutableStateOf(false) }
 
     LaunchedEffect(selectedType) {
         primaryInput = ""
+        extraName = ""
         errorMessage = null
+        showExpandedPreview = false
     }
 
     val selectedSlip = slipOptions.firstOrNull { it.id == selectedSlipId }
+    val previewDrawableRes = when (selectedSlip?.id) {
+        "NIN_PREMIUM_WHITE" -> R.drawable.slip_preview_nin_premium
+        "NIN_REGULAR" -> R.drawable.slip_preview_nin_regular
+        "BVN_SLIP_1" -> R.drawable.slip_preview_bvn_slip
+        "BVN_CARD" -> R.drawable.slip_preview_bvn_card
+        else -> null
+    }
     val activeFee = selectedSlip?.price ?: selectedType.defaultFee
     val walletBalance = user?.walletBalance ?: 0.0
     val isComingSoon = selectedType == VerificationType.NIN_PHONE || selectedType == VerificationType.NIN_DEMOGRAPHY
@@ -148,9 +161,6 @@ fun VerificationScreen(
         VerificationType.NIN_DEMOGRAPHY -> "Candidate Full Name (First & Surname)"
         VerificationType.BVN -> "11-Digit Bank Verification Number (BVN)"
         VerificationType.CAC -> "RC / BN Number or Registered Company Name"
-        VerificationType.TIN -> "FIRS / JTB Tax Identification Number (TIN)"
-        VerificationType.BANK_ACCOUNT -> "10-Digit NUBAN Account Number"
-        VerificationType.PASSPORT -> "International Passport Number"
     }
 
     val inputPlaceholder = when (selectedType) {
@@ -159,9 +169,6 @@ fun VerificationScreen(
         VerificationType.NIN_DEMOGRAPHY -> "e.g. Abubakar Muhammad"
         VerificationType.BVN -> "e.g. 22233344455"
         VerificationType.CAC -> "e.g. RC 9347502"
-        VerificationType.TIN -> "e.g. 12345678-0001"
-        VerificationType.BANK_ACCOUNT -> "e.g. 0123456789"
-        VerificationType.PASSPORT -> "e.g. A12345678"
     }
 
     LazyColumn(
@@ -285,52 +292,35 @@ fun VerificationScreen(
                             Text("Coming Soon")
                         }
                     } else {
-                    if (selectedType == VerificationType.BANK_ACCOUNT) {
-                        ExposedDropdownMenuBox(
-                            expanded = bankDropdownExpanded,
-                            onExpandedChange = { bankDropdownExpanded = !bankDropdownExpanded }
-                        ) {
-                            OutlinedTextField(
-                                value = selectedBank,
-                                onValueChange = {},
-                                readOnly = true,
-                                label = { Text("Select Nigerian Commercial Bank") },
-                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = bankDropdownExpanded) },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                                    .testTag("bank_picker_field")
-                            )
-                            ExposedDropdownMenu(
-                                expanded = bankDropdownExpanded,
-                                onDismissRequest = { bankDropdownExpanded = false }
-                            ) {
-                                CatalogData.nigerianBanks.forEach { bank ->
-                                    DropdownMenuItem(
-                                        text = { Text(bank) },
-                                        onClick = {
-                                            selectedBank = bank
-                                            bankDropdownExpanded = false
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
                     val useNumberPad = selectedType in listOf(
                         VerificationType.NIN,
                         VerificationType.BVN,
                         VerificationType.NIN_PHONE,
-                        VerificationType.BVN_PHONE,
-                        VerificationType.BANK_ACCOUNT
+                        VerificationType.BVN_PHONE
                     )
+                    val supportingRule = when (selectedType) {
+                        VerificationType.NIN, VerificationType.BVN ->
+                            "${primaryInput.length}/11 digits • Digits only"
+                        VerificationType.NIN_PHONE, VerificationType.BVN_PHONE ->
+                            "${primaryInput.length}/11 digits • Must start with 0"
+                        else -> null
+                    }
 
                     OutlinedTextField(
                         value = primaryInput,
-                        onValueChange = { primaryInput = it },
+                        onValueChange = { input ->
+                            primaryInput = when (selectedType) {
+                                VerificationType.NIN, VerificationType.BVN ->
+                                    Formatters.filterDigits(input, 11)
+                                VerificationType.NIN_PHONE, VerificationType.BVN_PHONE ->
+                                    Formatters.filterNigerianPhoneInput(input)
+                                else -> input
+                            }
+                            errorMessage = null
+                        },
                         label = { Text(inputLabel) },
                         placeholder = { Text(inputPlaceholder) },
+                        supportingText = supportingRule?.let { hint -> { Text(hint) } },
                         keyboardOptions = KeyboardOptions(
                             keyboardType = if (useNumberPad) KeyboardType.Number else KeyboardType.Text
                         ),
@@ -340,6 +330,13 @@ fun VerificationScreen(
                             .testTag("verification_primary_input")
                     )
 
+                    val isNinOrBvnType = selectedType in listOf(
+                        VerificationType.NIN,
+                        VerificationType.NIN_PHONE,
+                        VerificationType.NIN_DEMOGRAPHY,
+                        VerificationType.BVN,
+                        VerificationType.BVN_PHONE
+                    )
                     if (selectedType == VerificationType.NIN_DEMOGRAPHY) {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedTextField(
@@ -361,7 +358,7 @@ fun VerificationScreen(
                                     .testTag("verification_dob_input")
                             )
                         }
-                    } else {
+                    } else if (!isNinOrBvnType) {
                         OutlinedTextField(
                             value = extraName,
                             onValueChange = { extraName = it },
@@ -436,6 +433,88 @@ fun VerificationScreen(
                                 }
                             }
                         }
+
+                        if (selectedSlip != null && previewDrawableRes != null) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("selected_slip_preview_card")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Visibility,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Column {
+                                                Text(
+                                                    text = "Selected ${selectedSlip.name} Preview",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                                Text(
+                                                    text = "${selectedSlip.dimensions} • ${Formatters.formatNaira(selectedSlip.price)}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = { showExpandedPreview = true },
+                                            modifier = Modifier.testTag("expand_slip_preview_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.ZoomIn,
+                                                contentDescription = "Enlarge ${selectedSlip.name} preview",
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = Color.White,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { showExpandedPreview = true }
+                                            .testTag("selected_slip_preview_image")
+                                    ) {
+                                        Image(
+                                            painter = painterResource(id = previewDrawableRes),
+                                            contentDescription = "${selectedSlip.name} sample preview",
+                                            contentScale = ContentScale.FillWidth,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                        )
+                                    }
+
+                                    Text(
+                                        text = "Sample layout preview • Tap image to enlarge",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     // Mandatory NDPA 2023 Consent Checkbox
@@ -461,11 +540,42 @@ fun VerificationScreen(
                         }
                     }
 
+                    if (isNinOrBvnType) {
+                        Surface(
+                            color = AmberAccent.copy(alpha = 0.11f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, AmberAccent.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("nin_bvn_invalid_fee_note")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Info,
+                                    contentDescription = "Lookup Fee Notice",
+                                    tint = AmberAccent,
+                                    modifier = Modifier
+                                        .padding(top = 1.dp)
+                                        .size(18.dp)
+                                )
+                                Text(
+                                    text = "Note: If you enter an invalid or wrong NIN/BVN and it returns \"No Record Found\", ₦50 will be deducted from your wallet instead of the full slip/card price. Verified slips/cards auto-download to your device storage immediately.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+
                     if (isProcessing) {
                         val stepText = when (stepIndex) {
                             1 -> "Step 1/3: Validating input format & wallet funds..."
-                            2 -> "Step 2/3: Querying SmartLink Registry Gateway..."
-                            else -> "Step 3/3: Signing QR seal & generating slip..."
+                            2 -> "Step 2/3: Querying verification gateway (Identro / Lumiid)..."
+                            else -> "Step 3/3: Overlaying data & saving PDF to device storage..."
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
@@ -524,7 +634,7 @@ fun VerificationScreen(
                                     extraName = extraName,
                                     extraGender = extraGender,
                                     extraDob = extraDob,
-                                    extraBank = if (selectedType == VerificationType.BANK_ACCOUNT) selectedBank else ""
+                                    extraBank = ""
                                 )
                                 isProcessing = false
                                 result.onFailure { errorMessage = it.message }
@@ -536,9 +646,15 @@ fun VerificationScreen(
                             .height(48.dp)
                             .testTag("verification_submit_button")
                     ) {
+                        val isCardSelected = selectedSlip?.name?.contains("Card", ignoreCase = true) == true
+                        val actionLabel = if (isCardSelected) {
+                            "Verify & Generate Card (${Formatters.formatNaira(activeFee)})"
+                        } else {
+                            "Verify & Generate Slip (${Formatters.formatNaira(activeFee)})"
+                        }
                         Icon(Icons.Default.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Verify & Generate Slip (${Formatters.formatNaira(activeFee)})")
+                        Text(actionLabel)
                     }
                     }
                 }
@@ -597,5 +713,81 @@ fun VerificationScreen(
         }
 
         item { Spacer(Modifier.height(12.dp)) }
+    }
+
+    if (showExpandedPreview && selectedSlip != null && previewDrawableRes != null) {
+        Dialog(
+            onDismissRequest = { showExpandedPreview = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+                    .testTag("expanded_slip_preview_dialog")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${selectedSlip.name} Sample",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${selectedSlip.dimensions} • ${Formatters.formatNaira(selectedSlip.price)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        IconButton(
+                            onClick = { showExpandedPreview = false },
+                            modifier = Modifier.testTag("close_expanded_preview_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Close preview"
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.White)
+                            .padding(8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Image(
+                            painter = painterResource(id = previewDrawableRes),
+                            contentDescription = "${selectedSlip.name} full preview",
+                            contentScale = ContentScale.FillWidth,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    Button(
+                        onClick = { showExpandedPreview = false },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("done_expanded_preview_button")
+                    ) {
+                        Text("Close Preview")
+                    }
+                }
+            }
+        }
     }
 }

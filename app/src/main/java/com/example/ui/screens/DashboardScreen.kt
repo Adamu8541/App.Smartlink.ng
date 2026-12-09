@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -103,8 +102,19 @@ fun DashboardScreen(
     val virtualAccount = remember(activeUser.uid) { viewModel.getVirtualAccount(activeUser) }
 
     val quickServices = remember {
-        val ids = listOf("id_nin_ver", "id_slip_gen", "id_bvn_ver", "id_cac_verification", "vtu_data", "vtu_electricity")
-        CatalogData.smartLinkServices.filter { it.id in ids }
+        val specs = listOf(
+            Triple("id_nin_ver", "NIN", "Verify & Print Slip"),
+            Triple("id_bvn_ver", "BVN", "Verify & Print Slip"),
+            Triple("vtu_data", "DATA", "MTN • Airtel • Glo"),
+            Triple("id_cac_verification", "CAC", "RC / BN Lookup"),
+            Triple("vtu_electricity", "ELECTRICITY", "Pay Power Bill"),
+            Triple("edu_waec", "EDUCATION PINS", "WAEC • NECO • JAMB")
+        )
+        specs.mapNotNull { (id, label, subtitle) ->
+            CatalogData.smartLinkServices.firstOrNull { it.id == id }?.let { svc ->
+                Triple(label, subtitle, svc)
+            }
+        }
     }
 
     val popularRecharges = remember {
@@ -287,34 +297,52 @@ fun DashboardScreen(
                 }
             }
 
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                items(quickServices, key = { it.id }) { service ->
-                    Card(
-                        onClick = { onOpenService(service) },
-                        modifier = Modifier
-                            .width(152.dp)
-                            .testTag("quick_service_${service.id}"),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                quickServices.chunked(2).forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            ServiceIconBox(service = service, size = 38.dp)
-                            Text(
-                                text = service.name,
-                                style = MaterialTheme.typography.titleSmall,
-                                maxLines = 2
-                            )
-                            Text(
-                                text = service.priceLabel ?: service.price?.let { Formatters.formatNaira(it) } ?: "Open",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold
-                            )
+                        rowItems.forEach { (title, subtitle, service) ->
+                            Card(
+                                onClick = { onOpenService(service) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("quick_service_${service.id}"),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    ServiceIconBox(service = service, size = 38.dp)
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = subtitle,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (rowItems.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
                         }
                     }
                 }
@@ -506,7 +534,7 @@ fun ServicesExplorerScreen(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("Search NIN, BVN, CAC, MTN data, WAEC, Passport...") },
+                placeholder = { Text("Search NIN, BVN, CAC, MTN data, WAEC...") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 singleLine = true,
                 modifier = Modifier

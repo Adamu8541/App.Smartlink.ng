@@ -2,6 +2,7 @@ package com.example.util
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import com.example.model.BillCategoryType
 import com.example.model.VerificationType
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
@@ -56,36 +57,73 @@ object Formatters {
         return "$start$stars$end"
     }
 
+    fun filterDigits(input: String, maxLength: Int): String {
+        return input.filter { it.isDigit() }.take(maxLength)
+    }
+
+    fun filterNigerianPhoneInput(input: String): String {
+        val digits = input.filter { it.isDigit() }
+        if (digits.isEmpty()) return ""
+        return digits.dropWhile { it != '0' }.take(11)
+    }
+
+    fun formatExpiryInput(input: String, previousValue: String = ""): String {
+        var digits = input.filter { it.isDigit() }.take(4)
+        if (input.length < previousValue.length && previousValue.endsWith("/") && digits.length == 2 && !input.contains("/")) {
+            digits = digits.dropLast(1)
+        }
+        return if (digits.length > 2) "${digits.take(2)}/${digits.drop(2)}" else digits
+    }
+
     fun validateNin(nin: String): ValidationResult {
-        val clean = nin.replace("\\s+".toRegex(), "").trim()
+        val clean = nin.trim()
         if (clean.isEmpty()) return ValidationResult(false, "NIN is required.")
         if (!clean.matches(Regex("^\\d{11}$"))) {
-            return ValidationResult(false, "NIN must consist of exactly 11 numeric digits (e.g., 12345678901).")
+            return ValidationResult(false, "NIN must be exactly 11 numeric digits (digits only).")
         }
         return ValidationResult(true, formattedValue = clean)
     }
 
     fun validateBvn(bvn: String): ValidationResult {
-        val clean = bvn.replace("\\s+".toRegex(), "").trim()
+        val clean = bvn.trim()
         if (clean.isEmpty()) return ValidationResult(false, "BVN is required.")
         if (!clean.matches(Regex("^\\d{11}$"))) {
-            return ValidationResult(false, "BVN must consist of exactly 11 numeric digits (e.g., 22233344455).")
+            return ValidationResult(false, "BVN must be exactly 11 numeric digits (digits only).")
         }
         return ValidationResult(true, formattedValue = clean)
     }
 
     fun validateNigerianPhone(phone: String): ValidationResult {
-        val clean = phone.replace("[\\s\\-()]".toRegex(), "").trim()
+        val clean = phone.trim()
         if (clean.isEmpty()) return ValidationResult(false, "Phone number is required.")
-        val normalized = when {
-            clean.startsWith("+234") -> "0" + clean.drop(4)
-            clean.startsWith("234") && clean.length == 13 -> "0" + clean.drop(3)
-            else -> clean
+        if (!clean.matches(Regex("^\\d+$"))) {
+            return ValidationResult(false, "Phone number must contain numbers only.")
         }
-        if (!normalized.matches(Regex("^0[789][01]\\d{8}$"))) {
-            return ValidationResult(false, "Enter a valid 11-digit Nigerian phone number (e.g., 08031234567).")
+        if (!clean.startsWith("0")) {
+            return ValidationResult(false, "Phone number must start with 0.")
         }
-        return ValidationResult(true, formattedValue = normalized)
+        if (clean.length != 11) {
+            return ValidationResult(false, "Phone number must be exactly 11 digits starting with 0 (e.g., 08031234567).")
+        }
+        return ValidationResult(true, formattedValue = clean)
+    }
+
+    fun validateOtp(otp: String): ValidationResult {
+        val clean = otp.trim()
+        if (clean.isEmpty()) return ValidationResult(false, "OTP code is required.")
+        if (!clean.matches(Regex("^\\d{6}$"))) {
+            return ValidationResult(false, "OTP code must be exactly 6 numeric digits.")
+        }
+        return ValidationResult(true, formattedValue = clean)
+    }
+
+    fun validatePin(pin: String): ValidationResult {
+        val clean = pin.trim()
+        if (clean.isEmpty()) return ValidationResult(false, "Transaction PIN is required.")
+        if (!clean.matches(Regex("^\\d{4}$"))) {
+            return ValidationResult(false, "Transaction PIN must be exactly 4 numeric digits.")
+        }
+        return ValidationResult(true, formattedValue = clean)
     }
 
     fun validateEmail(email: String): ValidationResult {
@@ -95,6 +133,55 @@ object Formatters {
             return ValidationResult(false, "Please enter a valid email address.")
         }
         return ValidationResult(true, formattedValue = clean)
+    }
+
+    fun validateCardDetails(cardNumber: String, expiry: String, cvv: String): ValidationResult {
+        val rawCard = cardNumber.trim()
+        if (!rawCard.matches(Regex("^\\d{16}$"))) {
+            return ValidationResult(false, "Card number must be exactly 16 numeric digits.")
+        }
+        val expDigits = expiry.filter { it.isDigit() }
+        val month = expDigits.take(2).toIntOrNull() ?: 0
+        if (expDigits.length != 4 || month !in 1..12) {
+            return ValidationResult(false, "Card expiry must be 4 numeric digits (MM/YY).")
+        }
+        val rawCvv = cvv.trim()
+        if (!rawCvv.matches(Regex("^\\d{3}$"))) {
+            return ValidationResult(false, "CVV must be exactly 3 numeric digits.")
+        }
+        return ValidationResult(true, formattedValue = rawCard)
+    }
+
+    fun validateBillCustomerId(category: BillCategoryType, customerId: String): ValidationResult {
+        val clean = customerId.trim()
+        return when (category) {
+            BillCategoryType.DATA -> validateNigerianPhone(clean)
+            BillCategoryType.ELECTRICITY -> {
+                if (!clean.matches(Regex("^\\d{10,13}$"))) {
+                    ValidationResult(false, "Meter number must be 10 to 13 numeric digits (digits only).")
+                } else {
+                    ValidationResult(true, formattedValue = clean)
+                }
+            }
+            BillCategoryType.CABLE_TV -> {
+                if (!clean.matches(Regex("^\\d{10,11}$"))) {
+                    ValidationResult(false, "Smartcard / IUC number must be 10 to 11 numeric digits (digits only).")
+                } else {
+                    ValidationResult(true, formattedValue = clean)
+                }
+            }
+            BillCategoryType.EDUCATION -> {
+                if (!clean.matches(Regex("^\\d+$"))) {
+                    ValidationResult(false, "Phone / Profile code must contain numeric digits only.")
+                } else if (clean.length == 11) {
+                    validateNigerianPhone(clean)
+                } else if (clean.length == 10) {
+                    ValidationResult(true, formattedValue = clean)
+                } else {
+                    ValidationResult(false, "Enter a 10-digit profile code or 11-digit phone starting with 0.")
+                }
+            }
+        }
     }
 
     fun validateVerificationInput(type: VerificationType, input: String): ValidationResult {
@@ -110,28 +197,6 @@ object Formatters {
             VerificationType.CAC -> {
                 if (clean.length < 3) ValidationResult(false, "Enter a valid RC/BN number or Business Name.")
                 else ValidationResult(true, formattedValue = clean.uppercase())
-            }
-            VerificationType.TIN -> {
-                val stripped = clean.replace("[\\s\\-]".toRegex(), "")
-                if (!stripped.matches(Regex("^[a-zA-Z0-9]{8,14}$"))) {
-                    ValidationResult(false, "TIN must be 8 to 14 alphanumeric characters (e.g., 12345678-0001).")
-                } else {
-                    ValidationResult(true, formattedValue = clean.uppercase())
-                }
-            }
-            VerificationType.BANK_ACCOUNT -> {
-                if (!clean.matches(Regex("^\\d{10}$"))) {
-                    ValidationResult(false, "Bank account number must be exactly 10 digits.")
-                } else {
-                    ValidationResult(true, formattedValue = clean)
-                }
-            }
-            VerificationType.PASSPORT -> {
-                if (!clean.matches(Regex("^[A-Za-z0-9]{7,10}$"))) {
-                    ValidationResult(false, "Passport number must be 7–10 alphanumeric characters.")
-                } else {
-                    ValidationResult(true, formattedValue = clean.uppercase())
-                }
             }
         }
     }

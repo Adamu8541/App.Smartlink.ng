@@ -184,18 +184,12 @@ fun WalletBalancePill(
 fun serviceIconFor(service: ServiceItem): Pair<ImageVector, Color> {
     return when {
         service.id.contains("nin") || service.id == "id_slip_gen" -> Icons.Default.Fingerprint to NimcGreen
-        service.id == "id_ipe_clearance" -> Icons.Default.Security to NavyPrimary
         service.id.contains("bvn") -> Icons.Default.CreditCard to BlueAccent
-        service.id == "id_bank_account_verification" -> Icons.Default.AccountBalance to EmeraldSuccess
         service.id == "vtu_data" -> Icons.Default.Wifi to Color(0xFF0284C7)
         service.id == "vtu_electricity" -> Icons.Default.Bolt to AmberAccent
         service.id == "vtu_cable" -> Icons.Default.Tv to Color(0xFF7C3AED)
-        service.id == "vtu_internet" -> Icons.Default.Language to Color(0xFF0891B2)
-        service.id == "vtu_betting" -> Icons.Default.SportsEsports to CrimsonError
         service.category == ServiceCategory.EDUCATION -> Icons.Default.School to Color(0xFF2563EB)
-        service.id == "id_tin_verification" -> Icons.AutoMirrored.Filled.ReceiptLong to Color(0xFF0D9488)
         service.category == ServiceCategory.CAC -> Icons.Default.Business to NavyPrimary
-        service.id == "gov_passport" -> Icons.Default.Public to NimcGreen
         service.category == ServiceCategory.ICT -> Icons.Default.Code to Color(0xFF4F46E5)
         else -> Icons.Default.Badge to NavyPrimary
     }
@@ -341,7 +335,19 @@ fun ServiceCatalogCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val priceText = service.priceLabel ?: service.price?.let { Formatters.formatNaira(it) } ?: "Custom"
+                val isNinOrBvnSlipService = service.id in setOf(
+                    "id_nin_ver",
+                    "id_slip_gen",
+                    "id_nin_val",
+                    "id_bvn_ver",
+                    "id_premium_slip",
+                    "id_bvn_retrieval"
+                )
+                val priceText = when {
+                    isComingSoon -> service.priceLabel ?: "Coming Soon"
+                    isNinOrBvnSlipService -> "See Slip Pricing"
+                    else -> service.priceLabel ?: service.price?.let { Formatters.formatNaira(it) } ?: "Custom"
+                }
                 Text(
                     text = priceText,
                     style = MaterialTheme.typography.titleSmall,
@@ -623,6 +629,7 @@ private fun ReceiptDetailRow(label: String, value: String, mono: Boolean = false
 @Composable
 fun VerificationSlipDialog(
     record: VerificationRecord,
+    autoSavedLocation: String? = null,
     onDismiss: () -> Unit,
     onCopied: (String) -> Unit,
     onFetchServerPdf: (suspend (String) -> ByteArray?)? = null
@@ -630,8 +637,25 @@ fun VerificationSlipDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var isExportingPdf by remember { mutableStateOf(false) }
+    val isBvn = record.serviceType == com.example.model.VerificationType.BVN ||
+        record.serviceType == com.example.model.VerificationType.BVN_PHONE
     val isCardSlip = record.slipFormat.contains("CARD", ignoreCase = true) || record.slipFormat.contains("WHITE", ignoreCase = true)
-    val headerBg = if (isCardSlip) NavyPrimary else NavyDeep
+    val headerBg = when {
+        !isBvn && isCardSlip -> NimcGreen
+        isCardSlip -> NavyPrimary
+        else -> NavyDeep
+    }
+    val portraitBitmap = remember(record.photoBase64) {
+        val clean = record.photoBase64.substringAfter("base64,", record.photoBase64).trim()
+        if (clean.isEmpty()) null else runCatching {
+            val bytes = android.util.Base64.decode(clean, android.util.Base64.DEFAULT)
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+        }.getOrNull()
+    }
+    val groupedId = remember(record.verifiedId) {
+        val d = record.verifiedId.filter { it.isDigit() }
+        if (d.length == 11) "${d.substring(0, 4)} ${d.substring(4, 7)} ${d.substring(7, 11)}" else record.verifiedId
+    }
     val qrPayload = remember(record.id) {
         "SMARTLINK_VERIFICATION|REF=${record.reference}|TRK=${record.trackingId}|TYPE=${record.serviceType.name}|NAME=${record.fullName}|ID=${record.maskedId}"
     }
@@ -659,7 +683,7 @@ fun VerificationSlipDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Official Verification Slip",
+                        text = if (isCardSlip) "Official Verification Card" else "Official Verification Slip",
                         style = MaterialTheme.typography.titleLarge
                     )
                     IconButton(
@@ -667,6 +691,36 @@ fun VerificationSlipDialog(
                         modifier = Modifier.testTag("close_slip_dialog")
                     ) {
                         Icon(Icons.Default.Close, contentDescription = "Close Slip Preview")
+                    }
+                }
+
+                if (!autoSavedLocation.isNullOrBlank()) {
+                    Surface(
+                        color = EmeraldSuccess.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("auto_saved_slip_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = "Auto-saved to device storage",
+                                tint = EmeraldSuccess,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Auto-downloaded & saved to $autoSavedLocation",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = EmeraldSuccess,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
 
@@ -733,12 +787,23 @@ fun VerificationSlipDialog(
                                         .border(1.dp, headerBg.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Badge,
-                                        contentDescription = "Verified Profile Photo Badge",
-                                        tint = headerBg,
-                                        modifier = Modifier.size(34.dp)
-                                    )
+                                    if (portraitBitmap != null) {
+                                        Image(
+                                            bitmap = portraitBitmap,
+                                            contentDescription = "Verified Identity Holder Photo",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(64.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Default.Badge,
+                                            contentDescription = "Verified Profile Photo Badge",
+                                            tint = headerBg,
+                                            modifier = Modifier.size(34.dp)
+                                        )
+                                    }
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
@@ -748,7 +813,7 @@ fun VerificationSlipDialog(
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = "ID: ${record.verifiedId}",
+                                        text = "${if (isBvn) "BVN" else "NIN"}: $groupedId",
                                         fontFamily = JetBrainsMonoFontFamily,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
@@ -770,6 +835,7 @@ fun VerificationSlipDialog(
                             SlipField("Phone", record.phoneNumber)
                             SlipField("State / LGA", "${record.stateOfOrigin} / ${record.lga}")
                             SlipField("Address", record.address)
+                            SlipField("Gateway", record.providerName)
 
                             Box(
                                 modifier = Modifier.fillMaxWidth(),

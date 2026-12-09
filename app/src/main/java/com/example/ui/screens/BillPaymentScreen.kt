@@ -119,15 +119,22 @@ fun BillPaymentScreen(
     var pinInput by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(selectedCategory, selectedProvider.code) {
+    LaunchedEffect(selectedCategory) {
         validationInfo = null
         errorMessage = null
-        if (selectedCategory == BillCategoryType.DATA && customerId.isBlank()) {
-            customerId = user?.phoneNumber.orEmpty()
+        customerId = if (selectedCategory == BillCategoryType.DATA) {
+            Formatters.filterNigerianPhoneInput(user?.phoneNumber.orEmpty())
+        } else {
+            ""
         }
     }
 
-    val requiresCustomAmount = selectedCategory == BillCategoryType.ELECTRICITY || selectedCategory == BillCategoryType.BETTING
+    LaunchedEffect(selectedProvider.code) {
+        validationInfo = null
+        errorMessage = null
+    }
+
+    val requiresCustomAmount = selectedCategory == BillCategoryType.ELECTRICITY
     val effectiveAmount = if (requiresCustomAmount) {
         customAmountText.toDoubleOrNull() ?: 0.0
     } else {
@@ -140,8 +147,6 @@ fun BillPaymentScreen(
         BillCategoryType.ELECTRICITY -> "Electricity Meter Number ($meterType)"
         BillCategoryType.CABLE_TV -> "Smartcard / IUC Number"
         BillCategoryType.EDUCATION -> "Candidate Phone / JAMB Profile Code"
-        BillCategoryType.INTERNET -> "Modem / Broadband Account ID"
-        BillCategoryType.BETTING -> "Betting User ID"
     }
 
     LazyColumn(
@@ -273,13 +278,25 @@ fun BillPaymentScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    val customerRuleHint = when (selectedCategory) {
+                        BillCategoryType.DATA -> "${customerId.length}/11 digits • Must start with 0"
+                        BillCategoryType.ELECTRICITY -> "${customerId.length}/10–13 digits • Numbers only"
+                        BillCategoryType.CABLE_TV -> "${customerId.length}/10–11 digits • Numbers only"
+                        BillCategoryType.EDUCATION -> "${customerId.length}/10–11 digits • Numbers only"
+                    }
                     OutlinedTextField(
                         value = customerId,
-                        onValueChange = {
-                            customerId = it
+                        onValueChange = { input ->
+                            customerId = when (selectedCategory) {
+                                BillCategoryType.DATA -> Formatters.filterNigerianPhoneInput(input)
+                                BillCategoryType.ELECTRICITY -> Formatters.filterDigits(input, 13)
+                                BillCategoryType.CABLE_TV, BillCategoryType.EDUCATION -> Formatters.filterDigits(input, 11)
+                            }
                             validationInfo = null
+                            errorMessage = null
                         },
                         label = { Text(customerFieldLabel) },
+                        supportingText = { Text(customerRuleHint) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier
@@ -331,9 +348,10 @@ fun BillPaymentScreen(
                     if (requiresCustomAmount) {
                         OutlinedTextField(
                             value = customAmountText,
-                            onValueChange = { customAmountText = it },
+                            onValueChange = { customAmountText = Formatters.filterDigits(it, 7) },
                             label = { Text("Amount (₦)") },
                             placeholder = { Text("e.g. 5000") },
+                            supportingText = { Text("Numbers only") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
                             modifier = Modifier
@@ -418,6 +436,11 @@ fun BillPaymentScreen(
             Button(
                 onClick = {
                     errorMessage = null
+                    val idCheck = Formatters.validateBillCustomerId(selectedCategory, customerId)
+                    if (!idCheck.valid) {
+                        errorMessage = idCheck.error
+                        return@Button
+                    }
                     if (effectiveAmount <= 0.0) {
                         errorMessage = "Select a plan or enter an amount greater than ₦0."
                         return@Button
@@ -472,8 +495,9 @@ fun BillPaymentScreen(
                         Spacer(Modifier.height(4.dp))
                         OutlinedTextField(
                             value = pinInput,
-                            onValueChange = { if (it.length <= 4) pinInput = it },
+                            onValueChange = { pinInput = Formatters.filterDigits(it, 4) },
                             label = { Text("Enter 4-Digit Transaction PIN") },
+                            supportingText = { Text("${pinInput.length}/4 digits • Numbers only") },
                             visualTransformation = PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                             singleLine = true,

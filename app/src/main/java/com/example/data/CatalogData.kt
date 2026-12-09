@@ -13,32 +13,24 @@ object CatalogData {
 
     val ninSlipOptions = listOf(
         SlipFormatOption(
-            id = "NIN_REGULAR",
-            name = "Regular Slip",
-            badge = "Basic Slip",
-            price = 180.0,
-            dimensions = "Standard A4 / Letter",
-            description = "Printable regular NIN verification slip with tracking ID and QR seal."
-        ),
-        SlipFormatOption(
             id = "NIN_PREMIUM_WHITE",
             name = "Premium Card",
             badge = "CR80 Card",
             price = 200.0,
             dimensions = "CR80 Plastic Card Size",
             description = "High-fidelity wallet-sized CR80 plastic ID card layout with 2D QR code."
+        ),
+        SlipFormatOption(
+            id = "NIN_REGULAR",
+            name = "Regular Slip",
+            badge = "Basic Slip",
+            price = 180.0,
+            dimensions = "Standard A4 / Letter",
+            description = "Printable regular NIN verification slip with tracking ID and QR seal."
         )
     )
 
     val bvnSlipOptions = listOf(
-        SlipFormatOption(
-            id = "BVN_CARD",
-            name = "BVN Card",
-            badge = "Plastic Card",
-            price = 200.0,
-            dimensions = "CR80 Plastic Card Size",
-            description = "Verified BVN premium wallet identity card with banking security watermark."
-        ),
         SlipFormatOption(
             id = "BVN_SLIP_1",
             name = "BVN Slip",
@@ -46,24 +38,15 @@ object CatalogData {
             price = 200.0,
             dimensions = "Standard A4 / Letter",
             description = "Official BVN verification printout with scannable QR verification seal."
+        ),
+        SlipFormatOption(
+            id = "BVN_CARD",
+            name = "BVN Card",
+            badge = "Plastic Card",
+            price = 200.0,
+            dimensions = "CR80 Plastic Card Size",
+            description = "Verified BVN premium wallet identity card with banking security watermark."
         )
-    )
-
-    val nigerianBanks = listOf(
-        "Access Bank (044)",
-        "First Bank of Nigeria (011)",
-        "Guaranty Trust Bank - GTB (058)",
-        "United Bank for Africa - UBA (033)",
-        "Zenith Bank (057)",
-        "Fidelity Bank (070)",
-        "Union Bank (032)",
-        "Stanbic IBTC Bank (221)",
-        "Sterling Bank (232)",
-        "Wema Bank (035)",
-        "OPay Digital Services (999992)",
-        "PalmPay (999991)",
-        "Moniepoint MFB (50515)",
-        "Kuda Bank (50211)"
     )
 
     val smartLinkServices: List<ServiceItem> = listOf(
@@ -114,40 +97,6 @@ object CatalogData {
             price = 500.0,
             actionLabel = "Validate NIN"
         ),
-        ServiceItem(
-            id = "id_ipe_clearance",
-            name = "IPE Clearance",
-            category = ServiceCategory.IDENTITY,
-            description = "Process official IPE biometric clearance status and validation checks.",
-            price = 5000.0,
-            actionLabel = "Process Clearance",
-            fields = listOf(
-                ServiceField("idNumber", "National Identification Number (NIN)", FieldType.NUMBER, "e.g. 12345678901"),
-                ServiceField("fullName", "Applicant Full Legal Name", FieldType.TEXT, "e.g. Abubakar Muhammad"),
-                ServiceField("auditCode", "Tracking / Audit Reference", FieldType.TEXT, "e.g. IPE-AUD-9952")
-            )
-        ),
-        ServiceItem(
-            id = "id_nin_mod",
-            name = "NIN Data Modification",
-            category = ServiceCategory.IDENTITY,
-            description = "Submit official modification requests for Date of Birth, Name spelling, Phone linkage, or Address.",
-            price = 15000.0,
-            actionLabel = "Submit NIN Modification",
-            processingTime = "24 - 48 Hours",
-            fields = listOf(
-                ServiceField("ninNumber", "11-Digit NIN", FieldType.NUMBER, "e.g. 12345678901"),
-                ServiceField("currentName", "Current Name on NIN", FieldType.TEXT, "Current legal name"),
-                ServiceField(
-                    "fieldToModify",
-                    "Field to Modify",
-                    FieldType.SELECT,
-                    options = listOf("Date of Birth (DOB)", "Name Arrangement / Spelling", "Linked Phone Number", "Residential Address")
-                ),
-                ServiceField("newValue", "New Corrected Value", FieldType.TEXT, "Enter exact corrected details"),
-                ServiceField("phone", "Reachable Phone Number", FieldType.PHONE, "e.g. 08031234567")
-            )
-        ),
 
         // 2. BVN & BANKING
         ServiceItem(
@@ -176,31 +125,6 @@ object CatalogData {
             price = 500.0,
             actionLabel = "Retrieve BVN"
         ),
-        ServiceItem(
-            id = "id_bank_account_verification",
-            name = "Bank Account Verification",
-            category = ServiceCategory.BANKING,
-            description = "Confirm Nigerian commercial bank account holder name via 10-digit NUBAN inquiry.",
-            price = 100.0,
-            actionLabel = "Verify Account Name",
-            badge = "NUBAN"
-        ),
-        ServiceItem(
-            id = "id_bvn_modification",
-            name = "BVN Bio-Data Modification",
-            category = ServiceCategory.BANKING,
-            description = "Submit request to correct registered BVN birth dates, name spelling, or phone linkage.",
-            price = 15000.0,
-            actionLabel = "Submit Modification",
-            processingTime = "24 - 48 Hours",
-            fields = listOf(
-                ServiceField("bvnNumber", "11-Digit BVN", FieldType.NUMBER, "e.g. 22233344455"),
-                ServiceField("ninNumber", "11-Digit NIN", FieldType.NUMBER, "e.g. 12345678901"),
-                ServiceField("fieldToModify", "Field to Correct", FieldType.SELECT, options = listOf("Date of Birth", "Full Name", "Phone Number", "Address")),
-                ServiceField("newValue", "New Corrected Value", FieldType.TEXT, "Exact new value"),
-                ServiceField("enrolledBank", "Bank Enrolled At", FieldType.TEXT, "e.g. GTBank, First Bank, Access")
-            )
-        ),
 
         // 3. VTU & UTILITIES
         ServiceItem(
@@ -228,22 +152,6 @@ object CatalogData {
             description = "Instant decoder renewal for DStv, GOtv, StarTimes, and Showmax with smartcard verification.",
             priceLabel = "Select bouquet",
             actionLabel = "Renew Cable TV"
-        ),
-        ServiceItem(
-            id = "vtu_internet",
-            name = "Broadband & Internet",
-            category = ServiceCategory.VTU,
-            description = "Smile 4G, Spectranet, and Swift broadband renewal subscriptions.",
-            priceLabel = "Select plan",
-            actionLabel = "Renew Internet"
-        ),
-        ServiceItem(
-            id = "vtu_betting",
-            name = "Betting Wallet Funding",
-            category = ServiceCategory.VTU,
-            description = "Instant wallet deposit for SportyBet, Bet9ja, 1xBet, and MSport accounts.",
-            priceLabel = "Custom amount",
-            actionLabel = "Fund Betting"
         ),
 
         // 4. EDUCATION SCRATCH CARDS
@@ -293,14 +201,6 @@ object CatalogData {
             badge = "Official"
         ),
         ServiceItem(
-            id = "id_tin_verification",
-            name = "Tax Identity (TIN) Verification",
-            category = ServiceCategory.CAC,
-            description = "Verify Joint Tax Board / FIRS Tax Identification Number and assigned tax office.",
-            price = 500.0,
-            actionLabel = "Verify TIN Record"
-        ),
-        ServiceItem(
             id = "cac_biz_name",
             name = "CAC Business Name Registration",
             category = ServiceCategory.CAC,
@@ -346,15 +246,6 @@ object CatalogData {
             isWhatsAppDesk = true
         ),
         ServiceItem(
-            id = "cac_annual_returns",
-            name = "CAC Annual Returns Filing",
-            category = ServiceCategory.CAC,
-            description = "Keep your registered business or company active on the CAC portal and avoid penalties.",
-            priceLabel = "WhatsApp Desk",
-            actionLabel = "Open WhatsApp Desk",
-            isWhatsAppDesk = true
-        ),
-        ServiceItem(
             id = "cac_scuml",
             name = "SCUML Certificate Registration",
             category = ServiceCategory.CAC,
@@ -364,25 +255,7 @@ object CatalogData {
             isWhatsAppDesk = true
         ),
 
-        // 6. GOVERNMENT & CREDENTIALS
-        ServiceItem(
-            id = "gov_passport",
-            name = "Nigerian Passport Filing",
-            category = ServiceCategory.GOVERNMENT,
-            description = "Immigration passport portal application assistance and biometric appointment scheduling.",
-            price = 5000.0,
-            actionLabel = "Initiate Passport Booking",
-            processingTime = "24 Hours",
-            fields = listOf(
-                ServiceField("fullName", "Applicant Full Legal Name", FieldType.TEXT, "First, Middle, Surname"),
-                ServiceField("ninNumber", "Mandatory 11-Digit NIN", FieldType.NUMBER, "e.g. 12345678901"),
-                ServiceField("passportType", "Booklet Type & Validity", FieldType.SELECT, options = listOf("Fresh (32 Pages - 5 Years)", "Fresh (64 Pages - 10 Years)", "Renewal (32 Pages - 5 Years)", "Renewal (64 Pages - 10 Years)")),
-                ServiceField("office", "Preferred NIS Passport Office", FieldType.TEXT, "e.g. Abuja HQ, Alausa Lagos, Kano"),
-                ServiceField("phone", "Applicant Phone Number", FieldType.PHONE, "e.g. 08031234567")
-            )
-        ),
-
-        // 7. ICT & PORTALS
+        // 6. ICT & PORTALS
         ServiceItem(
             id = "ict_website",
             name = "Custom Website & Portal Design",
@@ -433,18 +306,7 @@ object CatalogData {
         BillProvider("waec", "WAEC", "WAEC Result PIN", BillCategoryType.EDUCATION),
         BillProvider("neco", "NECO", "NECO Result Token", BillCategoryType.EDUCATION),
         BillProvider("jamb", "JAMB", "JAMB ePIN", BillCategoryType.EDUCATION),
-        BillProvider("nabteb", "NABTEB", "NABTEB Scratch Card", BillCategoryType.EDUCATION),
-
-        // INTERNET
-        BillProvider("smile", "SMILE", "Smile 4G LTE", BillCategoryType.INTERNET),
-        BillProvider("spectranet", "SPECTRANET", "Spectranet Fiber", BillCategoryType.INTERNET),
-        BillProvider("swift", "SWIFT", "Swift Networks", BillCategoryType.INTERNET),
-
-        // BETTING
-        BillProvider("sportybet", "SPORTYBET", "SportyBet Nigeria", BillCategoryType.BETTING),
-        BillProvider("bet9ja", "BET9JA", "Bet9ja", BillCategoryType.BETTING),
-        BillProvider("1xbet", "1XBET", "1xBet", BillCategoryType.BETTING),
-        BillProvider("msport", "MSPORT", "MSport", BillCategoryType.BETTING)
+        BillProvider("nabteb", "NABTEB", "NABTEB Scratch Card", BillCategoryType.EDUCATION)
     )
 
     val billPlans: List<BillPlan> = listOf(
@@ -495,12 +357,6 @@ object CatalogData {
         BillPlan("waec_pin", "WAEC", "WAEC Result Checker e-PIN", "DIRECT", "Instant PIN", 3200.0, BillCategoryType.EDUCATION),
         BillPlan("neco_pin", "NECO", "NECO Result Token", "DIRECT", "Instant Token", 1500.0, BillCategoryType.EDUCATION),
         BillPlan("jamb_utme", "JAMB", "JAMB UTME / DE ePIN", "DIRECT", "Instant ePIN", 4500.0, BillCategoryType.EDUCATION),
-        BillPlan("nabteb_pin", "NABTEB", "NABTEB Result Scratch Card", "DIRECT", "Instant PIN", 1500.0, BillCategoryType.EDUCATION),
-
-        // Internet
-        BillPlan("smile_10gb", "SMILE", "Smile 10GB Anytime", "BROADBAND", "30 Days", 3500.0, BillCategoryType.INTERNET),
-        BillPlan("smile_30gb", "SMILE", "Smile 30GB BumpaValue", "BROADBAND", "30 Days", 7500.0, BillCategoryType.INTERNET),
-        BillPlan("spec_25gb", "SPECTRANET", "Spectranet 25GB Plan", "BROADBAND", "30 Days", 6000.0, BillCategoryType.INTERNET),
-        BillPlan("swift_20gb", "SWIFT", "Swift 20GB Essential", "BROADBAND", "30 Days", 5500.0, BillCategoryType.INTERNET)
+        BillPlan("nabteb_pin", "NABTEB", "NABTEB Result Scratch Card", "DIRECT", "Instant PIN", 1500.0, BillCategoryType.EDUCATION)
     )
 }

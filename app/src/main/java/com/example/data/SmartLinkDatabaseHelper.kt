@@ -23,7 +23,7 @@ class SmartLinkDatabaseHelper(context: Context) : SQLiteOpenHelper(
 ) {
     companion object {
         private const val DATABASE_NAME = "smartlink_ng.db"
-        private const val DATABASE_VERSION = 2
+        private const val DATABASE_VERSION = 3
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -91,7 +91,8 @@ class SmartLinkDatabaseHelper(context: Context) : SQLiteOpenHelper(
                 fee REAL NOT NULL,
                 status TEXT NOT NULL,
                 provider_name TEXT NOT NULL,
-                created_at INTEGER NOT NULL
+                created_at INTEGER NOT NULL,
+                photo_base64 TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
@@ -172,6 +173,11 @@ class SmartLinkDatabaseHelper(context: Context) : SQLiteOpenHelper(
                 )
                 """.trimIndent()
             )
+        }
+        if (oldVersion < 3) {
+            runCatching {
+                db.execSQL("ALTER TABLE verifications ADD COLUMN photo_base64 TEXT NOT NULL DEFAULT ''")
+            }
         }
     }
 
@@ -414,6 +420,7 @@ class SmartLinkDatabaseHelper(context: Context) : SQLiteOpenHelper(
             put("status", v.status)
             put("provider_name", v.providerName)
             put("created_at", v.createdAt)
+            put("photo_base64", v.photoBase64)
         }
         writableDatabase.insertWithOnConflict("verifications", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
@@ -425,6 +432,7 @@ class SmartLinkDatabaseHelper(context: Context) : SQLiteOpenHelper(
             arrayOf(userId)
         ).use { c ->
             while (c.moveToNext()) {
+                val photoIdx = c.getColumnIndex("photo_base64")
                 list.add(
                     VerificationRecord(
                         id = c.getString(c.getColumnIndexOrThrow("id")),
@@ -447,7 +455,8 @@ class SmartLinkDatabaseHelper(context: Context) : SQLiteOpenHelper(
                         fee = c.getDouble(c.getColumnIndexOrThrow("fee")),
                         status = c.getString(c.getColumnIndexOrThrow("status")),
                         providerName = c.getString(c.getColumnIndexOrThrow("provider_name")),
-                        createdAt = c.getLong(c.getColumnIndexOrThrow("created_at"))
+                        createdAt = c.getLong(c.getColumnIndexOrThrow("created_at")),
+                        photoBase64 = if (photoIdx >= 0) c.getString(photoIdx).orEmpty() else ""
                     )
                 )
             }

@@ -19,6 +19,7 @@ import com.example.model.VerificationType
 import com.example.model.VirtualAccountInfo
 import com.example.model.WalletTransaction
 import com.example.network.CloudSyncState
+import com.example.util.PdfExportHelper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -51,6 +52,9 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _selectedVerificationRecord = MutableStateFlow<VerificationRecord?>(null)
     val selectedVerificationRecord: StateFlow<VerificationRecord?> = _selectedVerificationRecord.asStateFlow()
+
+    private val _lastAutoSavedSlipPath = MutableStateFlow<String?>(null)
+    val lastAutoSavedSlipPath: StateFlow<String?> = _lastAutoSavedSlipPath.asStateFlow()
 
     private val _newlyGeneratedApiKey = MutableStateFlow<String?>(null)
     val newlyGeneratedApiKey: StateFlow<String?> = _newlyGeneratedApiKey.asStateFlow()
@@ -86,10 +90,12 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun openVerificationSlip(record: VerificationRecord) {
+        _lastAutoSavedSlipPath.value = null
         _selectedVerificationRecord.value = record
     }
 
     fun dismissVerificationSlip() {
+        _lastAutoSavedSlipPath.value = null
         _selectedVerificationRecord.value = null
     }
 
@@ -255,8 +261,16 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
                 extraBank = extraBank
             )
             res.onSuccess { record ->
+                val serverBytes = runCatching { repository.fetchServerSlipPdfBytes(record.id) }.getOrNull()
+                val exportRes = PdfExportHelper.saveVerificationSlipPdf(getApplication(), record, serverBytes)
+                val savedLocation = exportRes.getOrNull()?.displayLocation
+                _lastAutoSavedSlipPath.value = savedLocation
                 _selectedVerificationRecord.value = record
-                _statusMessage.value = "${serviceType.title} verified!"
+                _statusMessage.value = if (savedLocation != null) {
+                    "${serviceType.title} verified! Slip auto-saved to $savedLocation"
+                } else {
+                    "${serviceType.title} verified!"
+                }
             }.onFailure {
                 _statusMessage.value = it.message
             }

@@ -113,168 +113,459 @@ object PdfExportHelper {
         }
     }
 
+    private fun decodePortraitBitmap(photoBase64: String): Bitmap? {
+        val clean = photoBase64.substringAfter("base64,", photoBase64).trim()
+        if (clean.isEmpty()) return null
+        return runCatching {
+            val bytes = android.util.Base64.decode(clean, android.util.Base64.DEFAULT)
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }.getOrNull()
+    }
+
+    private fun formatGrouped11(id: String): String {
+        val digits = id.filter { it.isDigit() }
+        return if (digits.length == 11) {
+            "${digits.substring(0, 4)} ${digits.substring(4, 7)} ${digits.substring(7, 11)}"
+        } else {
+            id
+        }
+    }
+
+    private fun splitFullName(fullName: String): Triple<String, String, String> {
+        val parts = fullName.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        return when (parts.size) {
+            0 -> Triple("VERIFIED", "HOLDER", "")
+            1 -> Triple(parts[0], "", "")
+            2 -> Triple(parts[0], parts[1], "")
+            else -> Triple(parts.first(), parts[1], parts.drop(2).joinToString(" "))
+        }
+    }
+
     private fun generateVerificationSlipDocument(record: VerificationRecord): PdfDocument {
         val document = PdfDocument()
         val pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, 1).create()
         val page = document.startPage(pageInfo)
         val canvas = page.canvas
 
-        val isCardSlip = record.slipFormat.contains("CARD", ignoreCase = true) ||
-            record.slipFormat.contains("WHITE", ignoreCase = true)
+        val isBvn = record.serviceType == com.example.model.VerificationType.BVN ||
+            record.serviceType == com.example.model.VerificationType.BVN_PHONE
+        val isPremiumNin = !isBvn && (
+            record.slipFormat.contains("Premium", ignoreCase = true) ||
+                record.slipFormat.contains("Card", ignoreCase = true) ||
+                record.slipFormat.contains("White", ignoreCase = true)
+            )
+        val isBvnCard = isBvn && record.slipFormat.contains("Card", ignoreCase = true)
 
-        val accentColor = if (isCardSlip) Color.rgb(15, 45, 92) else Color.rgb(11, 31, 58)
-        val tintBg = Color.rgb(248, 250, 252)
+        canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), PAGE_HEIGHT.toFloat(), Paint().apply { color = Color.WHITE })
 
-        // Page background
-        val bgPaint = Paint().apply { color = Color.WHITE }
-        canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), PAGE_HEIGHT.toFloat(), bgPaint)
-
-        // Top Institutional Header Banner
-        val headerPaint = Paint().apply { color = accentColor }
-        canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), 96f, headerPaint)
-
-        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = 18f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(225, 255, 255, 255)
-            textSize = 11f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
-        }
-
-        canvas.drawText("FEDERAL REPUBLIC OF NIGERIA", 36f, 34f, subPaint)
-        canvas.drawText(record.serviceTitle.uppercase(), 36f, 58f, titlePaint)
-        canvas.drawText("SmartLink NG Official Verification Slip • Format: ${record.slipFormat}", 36f, 78f, subPaint)
-
-        // Outer Slip Frame / Card Layout
-        val cardTop = 122f
-        val cardLeft = 36f
-        val cardRight = PAGE_WIDTH - 36f
-        val cardBottom = if (isCardSlip) 460f else 570f
-
-        val cardFillPaint = Paint().apply { color = tintBg }
-        val cardBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = accentColor
-            style = Paint.Style.STROKE
-            strokeWidth = 2f
-        }
-        val cardRect = RectF(cardLeft, cardTop, cardRight, cardBottom)
-        canvas.drawRoundRect(cardRect, 14f, 14f, cardFillPaint)
-        canvas.drawRoundRect(cardRect, 14f, 14f, cardBorderPaint)
-
-        // Inner Sub-header inside slip
-        val subBarPaint = Paint().apply { color = Color.argb(24, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)) }
-        canvas.drawRoundRect(RectF(cardLeft + 12f, cardTop + 12f, cardRight - 12f, cardTop + 62f), 10f, 10f, subBarPaint)
-
-        val namePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(11, 31, 58)
-            textSize = 15f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        val monoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = accentColor
-            textSize = 12f
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-        }
-        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(71, 85, 105)
-            textSize = 10.5f
-        }
-        val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(15, 23, 42)
-            textSize = 11.5f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-
-        canvas.drawText(record.fullName, cardLeft + 24f, cardTop + 34f, namePaint)
-        canvas.drawText("VERIFIED ID: ${record.verifiedId}   |   TRACKING: ${record.trackingId}", cardLeft + 24f, cardTop + 52f, monoPaint)
-
-        // Demographic & Registry Rows
+        val portrait = decodePortraitBitmap(record.photoBase64)
         val qrPayload = "SMARTLINK_VERIFICATION|REF=${record.reference}|TRK=${record.trackingId}|TYPE=${record.serviceType.name}|NAME=${record.fullName}|ID=${record.maskedId}"
-        val qrBitmap = Formatters.generateQrBitmap(qrPayload, 240)
+        val qrBitmap = Formatters.generateQrBitmap(qrPayload, 260)
 
-        var y = cardTop + 92f
-        val rows = listOf(
-            "Reference Number" to record.reference,
-            "Tracking ID" to record.trackingId,
-            "Gender" to record.gender,
-            "Date of Birth / Reg" to record.dateOfBirth,
-            "Phone Number" to record.phoneNumber,
-            "State / LGA" to "${record.stateOfOrigin} / ${record.lga}",
-            "Address" to record.address,
-            "Provider Gateway" to record.providerName,
-            "Issued At" to Formatters.formatDateTime(record.createdAt)
-        )
-
-        val textMaxX = if (qrBitmap != null) cardRight - 170f else cardRight - 24f
-        val linePaint = Paint().apply {
-            color = Color.argb(40, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
-            strokeWidth = 1f
+        when {
+            isPremiumNin -> drawNinPremiumCardOverlay(canvas, record, portrait, qrBitmap)
+            !isBvn -> drawNinRegularSlipOverlay(canvas, record, portrait, qrBitmap)
+            isBvnCard -> drawBvnCardOverlay(canvas, record, portrait, qrBitmap)
+            else -> drawBvnSlipOverlay(canvas, record, portrait, qrBitmap)
         }
 
-        rows.forEach { (label, rawVal) ->
-            canvas.drawText(label, cardLeft + 24f, y, labelPaint)
-            val truncated = ellipsizeToWidth(rawVal, valuePaint, textMaxX - (cardLeft + 150f))
-            canvas.drawText(truncated, cardLeft + 150f, y, valuePaint)
-            canvas.drawLine(cardLeft + 24f, y + 8f, textMaxX, y + 8f, linePaint)
-            y += 28f
-        }
-
-        // Embedded QR Seal on Right
-        if (qrBitmap != null) {
-            val qrSize = 128f
-            val qrLeft = cardRight - qrSize - 24f
-            val qrTop = cardTop + 88f
-            val qrBoxPaint = Paint().apply { color = Color.WHITE }
-            canvas.drawRoundRect(
-                RectF(qrLeft - 6f, qrTop - 6f, qrLeft + qrSize + 6f, qrTop + qrSize + 24f),
-                8f, 8f, qrBoxPaint
-            )
-            canvas.drawBitmap(
-                qrBitmap,
-                null,
-                Rect(qrLeft.toInt(), qrTop.toInt(), (qrLeft + qrSize).toInt(), (qrTop + qrSize).toInt()),
-                null
-            )
-            val scanHint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = accentColor
-                textSize = 8.5f
-                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            }
-            canvas.drawText("SCAN QR TO VERIFY", qrLeft + 14f, qrTop + qrSize + 14f, scanHint)
-        }
-
-        // If CR80 Card Slip, also render Cut-out Card Back Panel
-        if (isCardSlip) {
-            val dashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.rgb(148, 163, 184)
-                style = Paint.Style.STROKE
-                strokeWidth = 1.2f
-                pathEffect = DashPathEffect(floatArrayOf(8f, 6f), 0f)
-            }
-            val backTop = 486f
-            val backBottom = 678f
-            canvas.drawRoundRect(RectF(cardLeft, backTop, cardRight, backBottom), 14f, 14f, dashPaint)
-            canvas.drawText("CR80 CARD REVERSE — PRINT & CUT ALONG DASHED LINE", cardLeft + 24f, backTop + 30f, monoPaint)
-            canvas.drawText("DISCLAIMER & NDPA 2023 VERIFICATION NOTICE", cardLeft + 24f, backTop + 56f, valuePaint)
-            drawWrappedText(
-                canvas = canvas,
-                text = "This digital identity slip was generated via SmartLink NG (Smart Link Computer Business, CAC RC 9347502) in accordance with the Nigeria Data Protection Act (NDPA) 2023 with explicit data-owner consent. Always confirm authenticity using the embedded QR reference (${record.reference}).",
-                x = cardLeft + 24f,
-                startY = backTop + 80f,
-                maxWidth = (cardRight - cardLeft) - 48f,
-                paint = labelPaint,
-                lineHeight = 16f
-            )
-        }
-
-        // Bottom Legal Footer
-        drawFooter(canvas, "Smart Link Computer Business (CAC RC 9347502) • Support: +234 808 549 0982 • Smartlinkcomputerbusiness@gmail.com")
-
+        drawFooter(canvas, "SmartLink NG (${record.providerName}) • Ref: ${record.reference} • +234 808 549 0982")
         document.finishPage(page)
         return document
+    }
+
+    private fun drawNinPremiumCardOverlay(
+        canvas: Canvas,
+        record: VerificationRecord,
+        portrait: Bitmap?,
+        qrBitmap: Bitmap?
+    ) {
+        val nimcGreen = Color.rgb(0, 114, 63)
+        val deepInk = Color.rgb(15, 23, 42)
+        val mutedInk = Color.rgb(71, 85, 105)
+        val (surname, firstName, middleName) = splitFullName(record.fullName)
+        val givenNames = listOf(firstName, middleName).filter { it.isNotBlank() }.joinToString(", ")
+
+        // Top Institutional Header Banner
+        canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), 74f, Paint().apply { color = nimcGreen })
+        canvas.drawText("FEDERAL REPUBLIC OF NIGERIA", 36f, 30f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(225, 255, 255, 255); textSize = 10.5f
+        })
+        canvas.drawText("DIGITAL NIN SLIP — PREMIUM CR80 CARD", 36f, 54f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE; textSize = 16.5f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        })
+
+        // CR80 Front Card Frame
+        val cardLeft = 42f
+        val cardTop = 106f
+        val cardRight = PAGE_WIDTH - 42f
+        val cardBottom = 418f
+        val cardRect = RectF(cardLeft, cardTop, cardRight, cardBottom)
+        canvas.drawRoundRect(cardRect, 16f, 16f, Paint().apply { color = Color.rgb(244, 251, 247) })
+        canvas.drawRoundRect(cardRect, 16f, 16f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = nimcGreen; style = Paint.Style.STROKE; strokeWidth = 2.2f
+        })
+
+        // Card header
+        canvas.drawText("FEDERAL REPUBLIC OF NIGERIA", cardLeft + 24f, cardTop + 34f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = nimcGreen; textSize = 16f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        })
+        canvas.drawText("DIGITAL NIN SLIP", cardLeft + 24f, cardTop + 54f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = deepInk; textSize = 12.5f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        })
+
+        // Left Portrait Box
+        val photoRect = Rect(
+            (cardLeft + 24f).toInt(),
+            (cardTop + 76f).toInt(),
+            (cardLeft + 138f).toInt(),
+            (cardTop + 216f).toInt()
+        )
+        drawPortraitBox(canvas, photoRect, portrait, nimcGreen, "PHOTO")
+
+        // Center Overlaid Identity Fields
+        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = mutedInk; textSize = 9.5f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val valPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = deepInk; textSize = 12.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+        val colX = cardLeft + 158f
+        canvas.drawText("SURNAME/NOM", colX, cardTop + 92f, labelPaint)
+        canvas.drawText(ellipsizeToWidth(surname, valPaint, 195f), colX, cardTop + 109f, valPaint)
+
+        canvas.drawText("GIVEN NAMES/PRENOMS", colX, cardTop + 136f, labelPaint)
+        canvas.drawText(ellipsizeToWidth(givenNames.ifBlank { surname }, valPaint, 195f), colX, cardTop + 153f, valPaint)
+
+        canvas.drawText("DATE OF BIRTH", colX, cardTop + 180f, labelPaint)
+        canvas.drawText(record.dateOfBirth, colX, cardTop + 197f, valPaint)
+
+        canvas.drawText("SEX/SEXE", colX + 125f, cardTop + 180f, labelPaint)
+        canvas.drawText(record.gender.take(1).uppercase().ifBlank { "M" }, colX + 125f, cardTop + 197f, valPaint)
+
+        // Right QR + NGA + Issue Date
+        if (qrBitmap != null) {
+            val qrSize = 104f
+            val qrLeft = cardRight - qrSize - 24f
+            val qrTop = cardTop + 28f
+            canvas.drawBitmap(qrBitmap, null, Rect(qrLeft.toInt(), qrTop.toInt(), (qrLeft + qrSize).toInt(), (qrTop + qrSize).toInt()), null)
+            canvas.drawText("NGA", qrLeft + 26f, qrTop + qrSize + 24f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = deepInk; textSize = 20f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            })
+            canvas.drawText("ISSUE DATE", qrLeft + 12f, qrTop + qrSize + 44f, labelPaint)
+            canvas.drawText(Formatters.formatShortDate(record.createdAt), qrLeft + 4f, qrTop + qrSize + 60f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = deepInk; textSize = 10.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            })
+        }
+
+        // Bottom Centered Grouped 11-Digit NIN
+        canvas.drawText("National Identification Number (NIN)", cardLeft + 136f, cardBottom - 54f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = deepInk; textSize = 11f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        })
+        canvas.drawText(formatGrouped11(record.verifiedId), cardLeft + 116f, cardBottom - 22f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = deepInk; textSize = 27f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        })
+
+        // Reverse Cut-Out Card Panel
+        drawReverseCardPanel(canvas, cardLeft, 444f, cardRight, 650f, nimcGreen, record)
+    }
+
+    private fun drawNinRegularSlipOverlay(
+        canvas: Canvas,
+        record: VerificationRecord,
+        portrait: Bitmap?,
+        qrBitmap: Bitmap?
+    ) {
+        val headerBg = Color.rgb(20, 48, 86)
+        val deepInk = Color.rgb(15, 23, 42)
+        val mutedInk = Color.rgb(71, 85, 105)
+        val (surname, firstName, middleName) = splitFullName(record.fullName)
+
+        canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), 84f, Paint().apply { color = headerBg })
+        canvas.drawText("National Identity Management System", 36f, 34f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE; textSize = 18f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        })
+        canvas.drawText("Federal Republic of Nigeria • National Identification Number Slip (NINS)", 36f, 58f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(225, 255, 255, 255); textSize = 11f
+        })
+
+        val boxLeft = 36f
+        val boxTop = 110f
+        val boxRight = PAGE_WIDTH - 36f
+        val boxBottom = 510f
+        canvas.drawRoundRect(RectF(boxLeft, boxTop, boxRight, boxBottom), 12f, 12f, Paint().apply { color = Color.rgb(251, 250, 245) })
+        canvas.drawRoundRect(RectF(boxLeft, boxTop, boxRight, boxBottom), 12f, 12f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(51, 65, 85); style = Paint.Style.STROKE; strokeWidth = 1.6f
+        })
+
+        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = mutedInk; textSize = 10f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val valPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = deepInk; textSize = 11.5f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val linePaint = Paint().apply { color = Color.rgb(203, 213, 225); strokeWidth = 1f }
+
+        // Column 1 (Tracking, NIN, Issue Date) & Column 2 (Surname, First, Middle, Gender)
+        val c1X = boxLeft + 16f
+        val c2X = boxLeft + 192f
+        val c3X = boxRight - 148f
+
+        canvas.drawLine(c2X - 10f, boxTop + 14f, c2X - 10f, boxTop + 230f, linePaint)
+        canvas.drawLine(c3X - 10f, boxTop + 14f, c3X - 10f, boxTop + 230f, linePaint)
+
+        canvas.drawText("Tracking ID", c1X, boxTop + 34f, labelPaint)
+        canvas.drawText(record.trackingId, c1X, boxTop + 52f, valPaint)
+        canvas.drawLine(c1X, boxTop + 66f, c3X - 18f, boxTop + 66f, linePaint)
+
+        canvas.drawText("NIN", c1X, boxTop + 90f, labelPaint)
+        canvas.drawText(record.verifiedId, c1X, boxTop + 110f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(185, 28, 28); textSize = 13f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        })
+        canvas.drawLine(c1X, boxTop + 124f, c3X - 18f, boxTop + 124f, linePaint)
+
+        canvas.drawText("Issue Date", c1X, boxTop + 148f, labelPaint)
+        canvas.drawText(Formatters.formatShortDate(record.createdAt), c1X, boxTop + 166f, valPaint)
+
+        canvas.drawText("Surname", c2X, boxTop + 34f, labelPaint)
+        canvas.drawText(ellipsizeToWidth(surname, valPaint, 145f), c2X, boxTop + 52f, valPaint)
+        canvas.drawText("First Name", c2X, boxTop + 90f, labelPaint)
+        canvas.drawText(ellipsizeToWidth(firstName.ifBlank { surname }, valPaint, 145f), c2X, boxTop + 110f, valPaint)
+        canvas.drawText("Middle Name", c2X, boxTop + 148f, labelPaint)
+        canvas.drawText(ellipsizeToWidth(middleName.ifBlank { "-" }, valPaint, 145f), c2X, boxTop + 166f, valPaint)
+        canvas.drawLine(c2X - 10f, boxTop + 180f, c3X - 18f, boxTop + 180f, linePaint)
+        canvas.drawText("Gender", c2X, boxTop + 202f, labelPaint)
+        canvas.drawText(record.gender, c2X, boxTop + 220f, valPaint)
+
+        // Column 3: Address + Portrait
+        drawPortraitBox(
+            canvas,
+            Rect(c3X.toInt(), (boxTop + 18f).toInt(), (boxRight - 16f).toInt(), (boxTop + 156f).toInt()),
+            portrait,
+            headerBg,
+            "PHOTO"
+        )
+        canvas.drawText("Address", c3X, boxTop + 178f, labelPaint)
+        drawWrappedText(canvas, record.address, c3X, boxTop + 194f, 132f, valPaint.apply { textSize = 9.5f }, 13f)
+
+        canvas.drawLine(boxLeft + 14f, boxTop + 244f, boxRight - 14f, boxTop + 244f, linePaint)
+
+        if (qrBitmap != null) {
+            val qrSize = 112f
+            canvas.drawBitmap(qrBitmap, null, Rect((boxLeft + 20f).toInt(), (boxTop + 260f).toInt(), (boxLeft + 20f + qrSize).toInt(), (boxTop + 260f + qrSize).toInt()), null)
+        }
+        drawWrappedText(
+            canvas,
+            "Note: This verified NINS slip was retrieved via SmartLink NG (${record.providerName}) with explicit NDPA 2023 owner consent. Phone: ${record.phoneNumber} | DOB: ${record.dateOfBirth}.",
+            boxLeft + 152f,
+            boxTop + 286f,
+            boxRight - boxLeft - 172f,
+            labelPaint,
+            15f
+        )
+    }
+
+    private fun drawBvnSlipOverlay(
+        canvas: Canvas,
+        record: VerificationRecord,
+        portrait: Bitmap?,
+        qrBitmap: Bitmap?
+    ) {
+        val navy = Color.rgb(15, 45, 92)
+        val deepInk = Color.rgb(15, 23, 42)
+        val mutedInk = Color.rgb(71, 85, 105)
+        val (surname, firstName, middleName) = splitFullName(record.fullName)
+
+        canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), 88f, Paint().apply { color = navy })
+        canvas.drawText("BANK VERIFICATION NUMBER (BVN) SLIP", 36f, 40f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE; textSize = 18f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        })
+        canvas.drawText("The Bank Verification Number has successfully been verified.", 36f, 64f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(225, 255, 255, 255); textSize = 11.5f
+        })
+
+        canvas.drawText("Verified Date: ${Formatters.formatDateTime(record.createdAt)}", 36f, 114f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = mutedInk; textSize = 10.5f
+        })
+
+        // Left Portrait + QR
+        drawPortraitBox(canvas, Rect(36, 130, 184, 304), portrait, navy, "PASSPORT")
+        if (qrBitmap != null) {
+            canvas.drawBitmap(qrBitmap, null, Rect(48, 326, 172, 450), null)
+            canvas.drawText("SCAN QR TO VERIFY", 52f, 466f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = navy; textSize = 9f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            })
+        }
+
+        // Right Personal Information Table
+        val tableLeft = 204f
+        val tableRight = PAGE_WIDTH - 36f
+        val tableTop = 130f
+        canvas.drawRect(tableLeft, tableTop, tableRight, tableTop + 28f, Paint().apply { color = Color.rgb(241, 245, 249) })
+        canvas.drawText("Personal Information", tableLeft + 105f, tableTop + 19f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = deepInk; textSize = 12f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        })
+
+        val rows = listOf(
+            "BVN" to record.verifiedId,
+            "First Name" to firstName.ifBlank { surname },
+            "Last Name" to surname,
+            "Middle Name" to middleName.ifBlank { "-" },
+            "Phone" to record.phoneNumber,
+            "Date of Birth" to record.dateOfBirth,
+            "Gender" to record.gender,
+            "State / LGA" to "${record.stateOfOrigin} / ${record.lga}",
+            "Address" to record.address,
+            "Gateway" to record.providerName
+        )
+
+        val borderPaint = Paint().apply { color = Color.rgb(148, 163, 184); style = Paint.Style.STROKE; strokeWidth = 1f }
+        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = mutedInk; textSize = 10f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD) }
+        val valPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = deepInk; textSize = 10.5f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD) }
+
+        var y = tableTop + 28f
+        val rowH = 34f
+        rows.forEach { (k, v) ->
+            canvas.drawRect(tableLeft, y, tableRight, y + rowH, borderPaint)
+            canvas.drawLine(tableLeft + 115f, y, tableLeft + 115f, y + rowH, borderPaint)
+            canvas.drawText(k, tableLeft + 10f, y + 21f, labelPaint)
+            canvas.drawText(ellipsizeToWidth(v, valPaint, tableRight - tableLeft - 128f), tableLeft + 124f, y + 21f, valPaint)
+            y += rowH
+        }
+    }
+
+    private fun drawBvnCardOverlay(
+        canvas: Canvas,
+        record: VerificationRecord,
+        portrait: Bitmap?,
+        qrBitmap: Bitmap?
+    ) {
+        val navy = Color.rgb(23, 37, 84)
+        val emerald = Color.rgb(0, 132, 61)
+        val deepInk = Color.rgb(15, 23, 42)
+        val mutedInk = Color.rgb(71, 85, 105)
+        val (surname, firstName, middleName) = splitFullName(record.fullName)
+        val otherNames = listOf(firstName, middleName).filter { it.isNotBlank() }.joinToString(", ")
+
+        canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), 74f, Paint().apply { color = navy })
+        canvas.drawText("BANK VERIFICATION NUMBER", 36f, 32f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(225, 255, 255, 255); textSize = 10.5f
+        })
+        canvas.drawText("BVN PLASTIC CR80 CARD", 36f, 54f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE; textSize = 16.5f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        })
+
+        val cardLeft = 42f
+        val cardTop = 106f
+        val cardRight = PAGE_WIDTH - 42f
+        val cardBottom = 418f
+        val cardRect = RectF(cardLeft, cardTop, cardRight, cardBottom)
+        canvas.drawRoundRect(cardRect, 16f, 16f, Paint().apply { color = Color.WHITE })
+        canvas.drawRoundRect(cardRect, 16f, 16f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = navy; style = Paint.Style.STROKE; strokeWidth = 2.2f
+        })
+
+        canvas.drawText("Bank Verification Number", cardLeft + 24f, cardTop + 36f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = navy; textSize = 17f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        })
+        canvas.drawText("NGA", cardRight - 84f, cardTop + 38f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = emerald; textSize = 20f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        })
+
+        drawPortraitBox(
+            canvas,
+            Rect((cardLeft + 24f).toInt(), (cardTop + 62f).toInt(), (cardLeft + 138f).toInt(), (cardTop + 206f).toInt()),
+            portrait,
+            navy,
+            "PHOTO"
+        )
+
+        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = mutedInk; textSize = 9.5f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD) }
+        val valPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = deepInk; textSize = 12.5f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD) }
+        val colX = cardLeft + 158f
+
+        canvas.drawText("SURNAME", colX, cardTop + 86f, labelPaint)
+        canvas.drawText(ellipsizeToWidth(surname, valPaint, 210f), colX, cardTop + 104f, valPaint)
+
+        canvas.drawText("FIRST NAME / OTHER NAME", colX, cardTop + 132f, labelPaint)
+        canvas.drawText(ellipsizeToWidth(otherNames.ifBlank { surname }, valPaint, 210f), colX, cardTop + 150f, valPaint)
+
+        canvas.drawText("DATE OF BIRTH", colX, cardTop + 178f, labelPaint)
+        canvas.drawText(record.dateOfBirth, colX, cardTop + 196f, valPaint)
+
+        canvas.drawText("GENDER", colX + 124f, cardTop + 178f, labelPaint)
+        canvas.drawText(record.gender.take(1).uppercase().ifBlank { "M" }, colX + 124f, cardTop + 196f, valPaint)
+
+        canvas.drawText("ISSUE DATE", colX + 204f, cardTop + 178f, labelPaint)
+        canvas.drawText(Formatters.formatShortDate(record.createdAt), colX + 204f, cardTop + 196f, valPaint.apply { textSize = 10.5f })
+
+        if (qrBitmap != null) {
+            val qrSize = 72f
+            val qrLeft = cardRight - qrSize - 24f
+            canvas.drawBitmap(qrBitmap, null, Rect(qrLeft.toInt(), (cardTop + 54f).toInt(), (qrLeft + qrSize).toInt(), (cardTop + 54f + qrSize).toInt()), null)
+        }
+
+        canvas.drawText("Bank Verification Number (BVN)", cardLeft + 150f, cardBottom - 54f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = deepInk; textSize = 12f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        })
+        canvas.drawText(formatGrouped11(record.verifiedId), cardLeft + 116f, cardBottom - 20f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = deepInk; textSize = 27f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        })
+
+        drawReverseCardPanel(canvas, cardLeft, 444f, cardRight, 650f, navy, record)
+    }
+
+    private fun drawPortraitBox(canvas: Canvas, rect: Rect, portrait: Bitmap?, accentColor: Int, fallbackLabel: String) {
+        canvas.drawRect(rect, Paint().apply { color = Color.rgb(226, 232, 240) })
+        if (portrait != null) {
+            canvas.drawBitmap(portrait, null, rect, null)
+        } else {
+            val centerX = (rect.left + rect.right) / 2f
+            val centerY = (rect.top + rect.bottom) / 2f
+            canvas.drawText(fallbackLabel, centerX - 20f, centerY + 4f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(100, 116, 139); textSize = 10f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            })
+        }
+        canvas.drawRect(rect, Paint().apply {
+            color = accentColor; style = Paint.Style.STROKE; strokeWidth = 1.4f
+        })
+    }
+
+    private fun drawReverseCardPanel(
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+        accentColor: Int,
+        record: VerificationRecord
+    ) {
+        val dashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(148, 163, 184)
+            style = Paint.Style.STROKE
+            strokeWidth = 1.2f
+            pathEffect = DashPathEffect(floatArrayOf(8f, 6f), 0f)
+        }
+        val monoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = accentColor; textSize = 11.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+        val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(15, 23, 42); textSize = 11f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(71, 85, 105); textSize = 10f }
+
+        canvas.drawRoundRect(RectF(left, top, right, bottom), 14f, 14f, dashPaint)
+        canvas.drawText("CR80 CARD REVERSE — PRINT & CUT ALONG DASHED LINE", left + 22f, top + 28f, monoPaint)
+        canvas.drawText("DISCLAIMER & NDPA 2023 VERIFICATION NOTICE", left + 22f, top + 54f, valuePaint)
+        drawWrappedText(
+            canvas = canvas,
+            text = "Generated via SmartLink NG (${record.providerName}) with explicit NDPA 2023 owner consent. Tracking: ${record.trackingId} • Phone: ${record.phoneNumber} • Address: ${record.address}. Verify authenticity via QR Reference ${record.reference}.",
+            x = left + 22f,
+            startY = top + 78f,
+            maxWidth = (right - left) - 44f,
+            paint = labelPaint,
+            lineHeight = 16f
+        )
     }
 
     private fun generateTransactionReceiptDocument(transaction: WalletTransaction): PdfDocument {

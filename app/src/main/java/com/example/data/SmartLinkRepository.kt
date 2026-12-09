@@ -431,9 +431,6 @@ class SmartLinkRepository(context: Context) {
                         rawType.contains("BVN") && rawType.contains("PHONE") -> VerificationType.BVN_PHONE
                         rawType.contains("BVN") -> VerificationType.BVN
                         rawType.contains("CAC") -> VerificationType.CAC
-                        rawType.contains("TIN") -> VerificationType.TIN
-                        rawType.contains("BANK") -> VerificationType.BANK_ACCOUNT
-                        rawType.contains("PASS") -> VerificationType.PASSPORT
                         else -> VerificationType.NIN
                     }
                     val verifiedVal = o.str("target_id", "targetId", "verifiedId", "verified_id", "nin", "bvn", "rcNumber", "accountNumber") ?: "*********"
@@ -1038,11 +1035,12 @@ class SmartLinkRepository(context: Context) {
         val emailCheck = Formatters.validateEmail(email)
         if (!emailCheck.valid) return@withContext Result.failure(IllegalArgumentException(emailCheck.error))
         val cleanEmail = emailCheck.formattedValue
-        val rawOtp = otpCode.trim()
-        val cleanOtp = rawOtp.replace(Regex("[\\s-]+"), "")
-        if (cleanOtp.length < 4) {
-            return@withContext Result.failure(IllegalArgumentException("Enter the 6-digit OTP code sent to your email."))
+        val otpCheck = Formatters.validateOtp(otpCode)
+        if (!otpCheck.valid) {
+            return@withContext Result.failure(IllegalArgumentException(otpCheck.error))
         }
+        val rawOtp = otpCheck.formattedValue
+        val cleanOtp = otpCheck.formattedValue
         if (newPassword.length < 6) {
             return@withContext Result.failure(IllegalArgumentException("New password must be at least 6 characters."))
         }
@@ -1166,10 +1164,11 @@ class SmartLinkRepository(context: Context) {
         customerId: String
     ): CustomerValidationInfo = withContext(Dispatchers.IO) {
         val clean = customerId.trim()
-        if (clean.length < 6) {
+        val idCheck = Formatters.validateBillCustomerId(category, clean)
+        if (!idCheck.valid) {
             return@withContext CustomerValidationInfo(
                 valid = false,
-                errorMessage = "Enter a valid ${if (category == BillCategoryType.ELECTRICITY) "meter" else "account/IUC"} number (min 6 digits)."
+                errorMessage = idCheck.error
             )
         }
 
@@ -1227,16 +1226,20 @@ class SmartLinkRepository(context: Context) {
         pinInput: String?
     ): Result<WalletTransaction> = withContext(Dispatchers.IO) {
         val user = _currentUser.value ?: return@withContext Result.failure(IllegalStateException("Please sign in first."))
-        if (user.pinRequiredForTransactions && user.hasTransactionPin && user.transactionPin != pinInput) {
-            return@withContext Result.failure(IllegalArgumentException("Incorrect 4-digit Transaction PIN."))
+        if (user.pinRequiredForTransactions && user.hasTransactionPin) {
+            val pinCheck = Formatters.validatePin(pinInput.orEmpty())
+            if (!pinCheck.valid) {
+                return@withContext Result.failure(IllegalArgumentException(pinCheck.error))
+            }
+            if (user.transactionPin != pinCheck.formattedValue) {
+                return@withContext Result.failure(IllegalArgumentException("Incorrect 4-digit Transaction PIN."))
+            }
         }
         if (amount <= 0.0) return@withContext Result.failure(IllegalArgumentException("Enter a valid amount greater than ₦0."))
 
-        if (category == BillCategoryType.DATA) {
-            val phoneCheck = Formatters.validateNigerianPhone(customerId)
-            if (!phoneCheck.valid) return@withContext Result.failure(IllegalArgumentException(phoneCheck.error))
-        } else if (customerId.trim().length < 5) {
-            return@withContext Result.failure(IllegalArgumentException("Please enter a valid Customer / Meter / IUC ID."))
+        val idCheck = Formatters.validateBillCustomerId(category, customerId)
+        if (!idCheck.valid) {
+            return@withContext Result.failure(IllegalArgumentException(idCheck.error))
         }
 
         val charge = if (category == BillCategoryType.ELECTRICITY || category == BillCategoryType.CABLE_TV) 100.0 else 0.0
@@ -1246,8 +1249,6 @@ class SmartLinkRepository(context: Context) {
             BillCategoryType.ELECTRICITY -> TransactionType.UTILITY_ELECTRICITY
             BillCategoryType.CABLE_TV -> TransactionType.CABLE_TV
             BillCategoryType.EDUCATION -> TransactionType.EDUCATION_PIN
-            BillCategoryType.INTERNET -> TransactionType.INTERNET_SUB
-            BillCategoryType.BETTING -> TransactionType.BETTING_TOPUP
         }
         val title = plan?.planName ?: "${provider.name} ${category.label}"
 
@@ -1386,6 +1387,263 @@ class SmartLinkRepository(context: Context) {
         Result.success(tx)
     }
 
+    private enum class ProviderOutcomeKind {
+        SUCCESS,
+        INVALID_OR_NOT_FOUND,
+        PROVIDER_UNREACHABLE,
+        OTHER_ERROR
+    }
+
+    private data class ProviderAttemptResult(
+        val kind: ProviderOutcomeKind,
+        val body: JsonObject? = null,
+        val errorObj: JsonObject? = null,
+        val message: String = "",
+        val httpCode: Int = 0
+    )
+
+    private fun parseErrorJsonObject(resp: Response<JsonObject>): JsonObject? {
+        val raw = runCatching { resp.errorBody()?.string() }.getOrNull() ?: return null
+        return runCatching { NetworkModule.json.parseToJsonElement(raw).jsonObject }.getOrNull()
+    }
+
+    private fun classifyVerificationResponse(
+        resp: Response<JsonObject>?,
+        exception: Throwable?
+    ): ProviderAttemptResult {
+        if (exception != null) {
+            return ProviderAttemptResult(
+                kind = ProviderOutcomeKind.PROVIDER_UNREACHABLE,
+                message = exception.localizedMessage ?: "Provider unreachable"
+            )
+        }
+        if (resp == null) {
+            return ProviderAttemptResult(
+                kind = ProviderOutcomeKind.PROVIDER_UNREACHABLE,
+                message = "No response from verification provider."
+            )
+        }
+
+        if (resp.isSuccessful) {
+            val body = resp.body()
+            val explicitFail = body?.bool("success") == false || body?.bool("found") == false
+            if (!explicitFail) {
+                return ProviderAttemptResult(
+                    kind = ProviderOutcomeKind.SUCCESS,
+                    body = body,
+                    httpCode = resp.code()
+                )
+            }
+            val msg = body?.str("error", "message", "msg", "statusMessage") ?: "Verification failed"
+            val code = body?.str("code", "errorCode", "status")?.uppercase().orEmpty()
+            return classifyErrorPayload(resp.code(), body, code, msg)
+        }
+
+        val errObj = parseErrorJsonObject(resp)
+        val msg = errObj?.str("error", "message", "error_description", "msg")
+            ?: "Verification failed (${resp.code()})"
+        val code = errObj?.str("code", "errorCode", "status")?.uppercase().orEmpty()
+        return classifyErrorPayload(resp.code(), errObj, code, msg)
+    }
+
+    private fun classifyErrorPayload(
+        httpCode: Int,
+        errObj: JsonObject?,
+        errCode: String,
+        rawMessage: String
+    ): ProviderAttemptResult {
+        val combined = "$errCode $rawMessage".lowercase()
+
+        // Never failover or deduct ₦50 on user wallet/session issues
+        if (httpCode == 401 || httpCode == 403) {
+            return ProviderAttemptResult(ProviderOutcomeKind.OTHER_ERROR, errorObj = errObj, message = rawMessage, httpCode = httpCode)
+        }
+        if (httpCode == 402 || combined.contains("insufficient") || combined.contains("low balance")) {
+            return ProviderAttemptResult(ProviderOutcomeKind.OTHER_ERROR, errorObj = errObj, message = rawMessage, httpCode = httpCode)
+        }
+
+        // Strict rule: Record not found or invalid ID MUST NOT contact second provider (Lumiid)
+        val invalidMarkers = listOf(
+            "not found",
+            "no record",
+            "record not found",
+            "does not exist",
+            "not exist",
+            "invalid nin",
+            "invalid bvn",
+            "invalid id",
+            "invalid number",
+            "wrong nin",
+            "wrong bvn",
+            "no data",
+            "data not found",
+            "not registered",
+            "unregistered",
+            "candidate not found",
+            "unable to locate",
+            "non-existent"
+        )
+        val isInvalidCode = errCode in setOf("NOT_FOUND", "RECORD_NOT_FOUND", "INVALID_ID", "INVALID_NIN", "INVALID_BVN", "NO_RECORD")
+        if (httpCode == 404 || isInvalidCode || invalidMarkers.any { combined.contains(it) }) {
+            return ProviderAttemptResult(
+                kind = ProviderOutcomeKind.INVALID_OR_NOT_FOUND,
+                errorObj = errObj,
+                message = rawMessage,
+                httpCode = httpCode
+            )
+        }
+
+        // Provider / network / gateway outage -> eligible for Identro -> Lumiid failover
+        val outageMarkers = listOf(
+            "identro",
+            "lumiid",
+            "unreachable",
+            "unavailable",
+            "timeout",
+            "timed out",
+            "gateway",
+            "upstream",
+            "econnrefused",
+            "etimedout",
+            "connection",
+            "provider error",
+            "provider failed",
+            "service error",
+            "temporarily",
+            "maintenance",
+            "bad gateway",
+            "server error",
+            "network error",
+            "failed to fetch"
+        )
+        if (httpCode == 408 || httpCode == 429 || httpCode >= 500 || outageMarkers.any { combined.contains(it) }) {
+            return ProviderAttemptResult(
+                kind = ProviderOutcomeKind.PROVIDER_UNREACHABLE,
+                errorObj = errObj,
+                message = rawMessage,
+                httpCode = httpCode
+            )
+        }
+
+        if (httpCode == 400 || httpCode == 422) {
+            return ProviderAttemptResult(
+                kind = ProviderOutcomeKind.INVALID_OR_NOT_FOUND,
+                errorObj = errObj,
+                message = rawMessage,
+                httpCode = httpCode
+            )
+        }
+
+        return ProviderAttemptResult(
+            kind = ProviderOutcomeKind.OTHER_ERROR,
+            errorObj = errObj,
+            message = rawMessage,
+            httpCode = httpCode
+        )
+    }
+
+    private suspend fun callVerificationProvider(
+        bearer: String,
+        userId: String,
+        serviceType: VerificationType,
+        cleanId: String,
+        formatKey: String,
+        providerName: String
+    ): ProviderAttemptResult {
+        val idempotency = UUID.randomUUID().toString()
+        var thrown: Throwable? = null
+        val resp = try {
+            when (serviceType) {
+                VerificationType.NIN -> backendApi.verifyNin(
+                    bearer = bearer,
+                    idempotencyKey = idempotency,
+                    body = NinVerifyApiRequest(
+                        nin = cleanId,
+                        generateSlip = true,
+                        format = formatKey,
+                        provider = providerName,
+                        preferProvider = providerName,
+                        noFailoverOnInvalid = true
+                    ),
+                    userIdHeader = userId
+                )
+                VerificationType.BVN, VerificationType.BVN_PHONE -> backendApi.verifyBvn(
+                    bearer = bearer,
+                    idempotencyKey = idempotency,
+                    body = BvnVerifyApiRequest(
+                        bvn = cleanId,
+                        generateSlip = true,
+                        format = formatKey,
+                        provider = providerName,
+                        preferProvider = providerName,
+                        noFailoverOnInvalid = true
+                    ),
+                    userIdHeader = userId
+                )
+                VerificationType.CAC -> backendApi.verifyCac(
+                    bearer = bearer,
+                    idempotencyKey = idempotency,
+                    body = CacVerifyApiRequest(rcNumber = cleanId),
+                    userIdHeader = userId
+                )
+                else -> null
+            }
+        } catch (ex: Exception) {
+            thrown = ex
+            null
+        }
+        return classifyVerificationResponse(resp, thrown)
+    }
+
+    private suspend fun applyInvalidIdFeeDeduction(
+        user: UserProfile,
+        bearer: String,
+        serviceType: VerificationType,
+        cleanId: String,
+        slipFormat: String,
+        providerLabel: String,
+        attempt: ProviderAttemptResult
+    ) {
+        val invalidFee = 50.0
+        val before = user.walletBalance
+        val backendErrBal = attempt.errorObj?.deepDbl("balanceAfter", "walletBalance", "balance")
+        val liveBal = backendErrBal ?: fetchBestBackendBalance(bearer, user.uid)
+        val after = when {
+            liveBal != null && liveBal <= before - 1.0 -> liveBal.coerceAtLeast(0.0)
+            else -> (before - invalidFee).coerceAtLeast(0.0)
+        }
+        val chargedAmount = (before - after).takeIf { it >= 1.0 } ?: invalidFee
+
+        val updatedUser = user.copy(walletBalance = after)
+        db.updateUser(updatedUser)
+
+        val txType = when (serviceType) {
+            VerificationType.BVN, VerificationType.BVN_PHONE -> TransactionType.BVN_VERIFICATION
+            VerificationType.CAC -> TransactionType.CAC_VERIFICATION
+            else -> TransactionType.NIN_VERIFICATION
+        }
+        val ref = attempt.errorObj?.str("reference", "ref") ?: "SML-NF-${(100000..999999).random()}"
+        db.insertTransaction(
+            WalletTransaction(
+                id = "TXN-${UUID.randomUUID().toString().take(8).uppercase()}",
+                userId = user.uid,
+                reference = ref,
+                type = txType,
+                serviceName = "${serviceType.title} (Invalid ID Fee)",
+                description = "₦50 lookup charge — No record found for ${Formatters.maskId(cleanId)} ($slipFormat)",
+                amount = chargedAmount,
+                fee = 0.0,
+                balanceBefore = before,
+                balanceAfter = after,
+                status = TransactionStatus.FAILED,
+                recipientDetails = Formatters.maskId(cleanId),
+                tokenOrPin = "NO RECORD FOUND",
+                portal = providerLabel.uppercase().replace(" ", "_")
+            )
+        )
+        loadUserSession(updatedUser)
+    }
+
     suspend fun executeVerification(
         serviceType: VerificationType,
         primaryInput: String,
@@ -1406,116 +1664,145 @@ class SmartLinkRepository(context: Context) {
         }
         val cleanId = validation.formattedValue
 
-        val bearer = activeBearerToken()
-        if (isLiveSessionActive() && bearer != null) {
-            val idempotency = UUID.randomUUID().toString()
-            val formatKey = when {
-                slipFormat.contains("Premium", true) -> "premium"
-                slipFormat.contains("Regular", true) -> "regular"
-                slipFormat.contains("Card", true) -> "bvn_card"
-                else -> "standard"
-            }
-            val resp = runCatching {
-                when (serviceType) {
-                    VerificationType.NIN -> backendApi.verifyNin(bearer, idempotency, NinVerifyApiRequest(cleanId, true, formatKey))
-                    VerificationType.BVN -> backendApi.verifyBvn(bearer, idempotency, BvnVerifyApiRequest(cleanId, true, formatKey))
-                    VerificationType.CAC -> backendApi.verifyCac(bearer, idempotency, CacVerifyApiRequest(cleanId))
-                    VerificationType.TIN -> backendApi.verifyTin(bearer, idempotency, TinVerifyApiRequest(cleanId))
-                    VerificationType.BANK_ACCOUNT -> backendApi.resolveBank(bearer, idempotency, BankResolveApiRequest(cleanId, "058"))
-                    else -> null
-                }
-            }.getOrElse { ex ->
-                return@withContext Result.failure(IllegalStateException("Verification gateway network error: ${ex.localizedMessage}"))
-            }
-
-            if (resp != null) {
-                if (resp.isSuccessful) {
-                    val body = resp.body()
-                    val data = body?.obj("data") ?: body
-                    val fullName = data?.str("fullName", "full_name", "accountName", "companyName")
-                        ?: listOfNotNull(
-                            data?.str("firstName", "firstname"),
-                            data?.str("middleName", "middlename"),
-                            data?.str("surname", "lastname")
-                        ).joinToString(" ").ifBlank { extraName.ifBlank { "Verified Identity Holder" } }
-                    val tracking = data?.str("trackingId", "tracking_id") ?: "TRK-${(10000000..99999999).random()}"
-                    val ref = body?.str("reference") ?: data?.str("reference") ?: "SML-VER-${(100000..999999).random()}"
-                    val before = user.walletBalance
-                    val after = data?.dbl("balanceAfter", "walletBalance") ?: (before - fee).coerceAtLeast(0.0)
-                    val updatedUser = user.copy(walletBalance = after)
-                    db.updateUser(updatedUser)
-
-                    val record = VerificationRecord(
-                        id = data?.str("slipId", "id") ?: "VER-${UUID.randomUUID().toString().take(8).uppercase()}",
-                        userId = user.uid,
-                        serviceType = serviceType,
-                        serviceTitle = serviceType.title,
-                        reference = ref,
-                        trackingId = tracking,
-                        verifiedId = cleanId,
-                        maskedId = Formatters.maskId(cleanId),
-                        fullName = fullName.uppercase(),
-                        gender = data?.str("gender") ?: extraGender,
-                        dateOfBirth = data?.str("dateOfBirth", "birthdate", "dob") ?: extraDob,
-                        phoneNumber = data?.str("phone", "phoneNumber", "telephoneno") ?: "N/A",
-                        stateOfOrigin = data?.str("stateOfOrigin", "residence_state", "state") ?: "FCT Abuja",
-                        lga = data?.str("lga", "residence_lga") ?: "AMAC",
-                        address = data?.str("address", "residence_AdressLine1") ?: extraBank.ifBlank { "Verified Registry Address" },
-                        slipFormat = slipFormat,
-                        fee = fee,
-                        status = "SUCCESS",
-                        providerName = data?.str("provider") ?: "SmartLink Live Registry"
-                    )
-                    db.insertVerification(record)
-                    recordVerificationTransaction(user.uid, serviceType, ref, cleanId, slipFormat, fee, before, after, tracking, "LIVE_BACKEND_API")
-                    loadUserSession(updatedUser)
-                    return@withContext Result.success(record)
-                } else {
-                    return@withContext Result.failure(IllegalStateException(parseJsonResponseError(resp, "Verification failed (${resp.code()}).")))
-                }
-            }
-        }
-
-        // Local sandbox mode
         if (user.walletBalance < fee) {
             return@withContext Result.failure(
                 IllegalStateException(
-                    "Insufficient balance. Required ${Formatters.formatNaira(fee)}, available ${Formatters.formatNaira(user.walletBalance)}."
+                    "Insufficient wallet balance. Required ${Formatters.formatNaira(fee)}, available ${Formatters.formatNaira(user.walletBalance)}."
                 )
             )
         }
 
-        val seed = abs(cleanId.hashCode())
-        val sampleNames = listOf(
-            "ABUBAKAR MUHAMMAD UMAR",
-            "FATIMA ZAINAB YUSUF",
-            "CHUKWUEMEKA EMMANUEL OKAFOR",
-            "ADEWALE BABATUNDE OGUNLEYE",
-            "AISHA BELLO SANI"
-        )
-        val states = listOf(
-            "Kano" to "Nassarawa",
-            "Lagos" to "Ikeja",
-            "FCT Abuja" to "AMAC",
-            "Kaduna" to "Zaria",
-            "Rivers" to "Port Harcourt"
-        )
-        val resolvedName = when {
-            serviceType == VerificationType.CAC -> cleanId.uppercase()
-            extraName.isNotBlank() -> extraName.uppercase()
-            else -> sampleNames[seed % sampleNames.size]
+        refreshSupabaseSessionIfPossible()
+        val bearer = activeBearerToken()
+            ?: return@withContext Result.failure(
+                IllegalStateException("Please sign in again to connect to the live verification provider.")
+            )
+
+        val formatKey = when {
+            slipFormat.contains("Premium", true) -> "premium"
+            slipFormat.contains("Regular", true) -> "regular"
+            slipFormat.contains("Card", true) -> "bvn_card"
+            else -> "bvn_slip"
         }
-        val (state, lga) = states[seed % states.size]
-        val tracking = "TRK-${(10000000..99999999).random()}"
-        val ref = "SML-VER-${(100000..999999).random()}"
+
+        val supportsFailover = serviceType == VerificationType.NIN ||
+            serviceType == VerificationType.BVN ||
+            serviceType == VerificationType.BVN_PHONE
+
+        // 1. Primary attempt with Identro
+        val primaryAttempt = callVerificationProvider(
+            bearer = bearer,
+            userId = user.uid,
+            serviceType = serviceType,
+            cleanId = cleanId,
+            formatKey = formatKey,
+            providerName = if (supportsFailover) "identro" else "cac"
+        )
+
+        var resolvedProviderLabel = if (supportsFailover) "Identro" else "CAC Registry"
+        var finalAttempt = primaryAttempt
+
+        if (primaryAttempt.kind == ProviderOutcomeKind.INVALID_OR_NOT_FOUND) {
+            // STRICT RULE: Do NOT contact second provider (Lumiid) when ID is invalid or record not found!
+            if (serviceType == VerificationType.NIN || serviceType == VerificationType.BVN || serviceType == VerificationType.BVN_PHONE) {
+                applyInvalidIdFeeDeduction(user, bearer, serviceType, cleanId, slipFormat, "Identro", primaryAttempt)
+                return@withContext Result.failure(
+                    IllegalArgumentException(
+                        "Invalid ${serviceType.name.replace("_", " ")} or record not found. A ₦50 lookup fee has been deducted from your wallet."
+                    )
+                )
+            }
+            return@withContext Result.failure(
+                IllegalArgumentException(primaryAttempt.message.ifBlank { "Record not found or invalid ID." })
+            )
+        }
+
+        if (primaryAttempt.kind == ProviderOutcomeKind.OTHER_ERROR) {
+            return@withContext Result.failure(IllegalStateException(primaryAttempt.message))
+        }
+
+        // 2. Failover to Lumiid ONLY when primary provider (Identro) failed / was unreachable
+        if (primaryAttempt.kind == ProviderOutcomeKind.PROVIDER_UNREACHABLE && supportsFailover) {
+            val backupAttempt = callVerificationProvider(
+                bearer = bearer,
+                userId = user.uid,
+                serviceType = serviceType,
+                cleanId = cleanId,
+                formatKey = formatKey,
+                providerName = "lumiid"
+            )
+            finalAttempt = backupAttempt
+            resolvedProviderLabel = "Lumiid (Failover)"
+
+            when (backupAttempt.kind) {
+                ProviderOutcomeKind.INVALID_OR_NOT_FOUND -> {
+                    applyInvalidIdFeeDeduction(user, bearer, serviceType, cleanId, slipFormat, "Lumiid", backupAttempt)
+                    return@withContext Result.failure(
+                        IllegalArgumentException(
+                            "Invalid ${serviceType.name.replace("_", " ")} or record not found. A ₦50 lookup fee has been deducted from your wallet."
+                        )
+                    )
+                }
+                ProviderOutcomeKind.PROVIDER_UNREACHABLE -> {
+                    return@withContext Result.failure(
+                        IllegalStateException(
+                            "Verification providers (Identro and Lumiid) are currently unreachable. No fee was deducted. Please try again shortly."
+                        )
+                    )
+                }
+                ProviderOutcomeKind.OTHER_ERROR -> {
+                    return@withContext Result.failure(IllegalStateException(backupAttempt.message))
+                }
+                ProviderOutcomeKind.SUCCESS -> Unit
+            }
+        } else if (primaryAttempt.kind == ProviderOutcomeKind.PROVIDER_UNREACHABLE) {
+            return@withContext Result.failure(
+                IllegalStateException("Verification gateway is currently unreachable: ${primaryAttempt.message}")
+            )
+        }
+
+        val body = finalAttempt.body
+        val primaryData = body?.obj("data") ?: body
+        val nestedEntity = primaryData?.obj("entity", "record", "ninData", "bvnData", "result")
+        val data = nestedEntity ?: primaryData
+
+        val fullName = data?.str("fullName", "full_name", "accountName", "companyName", "name")
+            ?: primaryData?.str("fullName", "full_name", "accountName", "companyName", "name")
+            ?: listOfNotNull(
+                data?.str("surname", "lastname", "last_name") ?: primaryData?.str("surname", "lastname", "last_name"),
+                data?.str("firstName", "firstname", "first_name") ?: primaryData?.str("firstName", "firstname", "first_name"),
+                data?.str("middleName", "middlename", "middle_name") ?: primaryData?.str("middleName", "middlename", "middle_name")
+            ).joinToString(" ").ifBlank { extraName.ifBlank { "Verified Identity Holder" } }
+
+        val tracking = data?.str("trackingId", "tracking_id", "trackingNo")
+            ?: primaryData?.str("trackingId", "tracking_id", "trackingNo")
+            ?: "TRK-${(10000000..99999999).random()}"
+        val ref = body?.str("reference")
+            ?: primaryData?.str("reference")
+            ?: data?.str("reference")
+            ?: "SML-VER-${(100000..999999).random()}"
+
+        val photoRaw = data?.str("photo", "image", "portrait", "avatar", "photoBase64", "photo_base64")
+            ?: primaryData?.str("photo", "image", "portrait", "avatar", "photoBase64", "photo_base64")
+            ?: ""
+        val cleanPhoto = photoRaw.substringAfter("base64,", photoRaw).trim()
 
         val before = user.walletBalance
-        val after = before - fee
+        val after = body?.deepDbl("balanceAfter", "walletBalance", "balance")
+            ?: fetchBestBackendBalance(bearer, user.uid)
+            ?: (before - fee).coerceAtLeast(0.0)
         val updatedUser = user.copy(walletBalance = after)
         db.updateUser(updatedUser)
 
+        val resolvedProvider = data?.str("provider", "providerName", "gateway")
+            ?: primaryData?.str("provider", "providerName", "gateway")
+            ?: body?.str("provider", "providerName")
+            ?: resolvedProviderLabel
+
         val record = VerificationRecord(
-            id = "VER-${UUID.randomUUID().toString().take(8).uppercase()}",
+            id = data?.str("slipId", "slip_id", "id")
+                ?: primaryData?.str("slipId", "slip_id", "id")
+                ?: "VER-${UUID.randomUUID().toString().take(8).uppercase()}",
             userId = user.uid,
             serviceType = serviceType,
             serviceTitle = serviceType.title,
@@ -1523,20 +1810,42 @@ class SmartLinkRepository(context: Context) {
             trackingId = tracking,
             verifiedId = cleanId,
             maskedId = Formatters.maskId(cleanId),
-            fullName = resolvedName,
-            gender = if (serviceType == VerificationType.CAC || serviceType == VerificationType.TIN) "Corporate" else extraGender,
-            dateOfBirth = if (serviceType == VerificationType.CAC) "2021-08-19 (Reg)" else extraDob,
-            phoneNumber = if (serviceType == VerificationType.NIN_PHONE || serviceType == VerificationType.BVN_PHONE) cleanId else "0803${(1000000..9999999).random()}",
-            stateOfOrigin = state,
-            lga = lga,
-            address = if (extraBank.isNotBlank()) "$extraBank • $state, Nigeria" else "No. ${(12..98).random()} Civic Center Road, $lga, $state",
+            fullName = fullName.uppercase(),
+            gender = data?.str("gender", "sex") ?: primaryData?.str("gender", "sex") ?: extraGender,
+            dateOfBirth = data?.str("dateOfBirth", "birthdate", "dob", "date_of_birth")
+                ?: primaryData?.str("dateOfBirth", "birthdate", "dob", "date_of_birth")
+                ?: extraDob,
+            phoneNumber = data?.str("phone", "phoneNumber", "phone_number", "telephoneno", "telephone")
+                ?: primaryData?.str("phone", "phoneNumber", "phone_number", "telephoneno", "telephone")
+                ?: "N/A",
+            stateOfOrigin = data?.str("stateOfOrigin", "state_of_origin", "residence_state", "birthstate", "state")
+                ?: primaryData?.str("stateOfOrigin", "state_of_origin", "residence_state", "birthstate", "state")
+                ?: "FCT Abuja",
+            lga = data?.str("lga", "residence_lga", "birthlga", "lgaOfOrigin")
+                ?: primaryData?.str("lga", "residence_lga", "birthlga", "lgaOfOrigin")
+                ?: "AMAC",
+            address = data?.str("address", "residence_AdressLine1", "residence_address", "residentialAddress")
+                ?: primaryData?.str("address", "residence_AdressLine1", "residence_address", "residentialAddress")
+                ?: extraBank.ifBlank { "Verified Registry Address" },
             slipFormat = slipFormat,
             fee = fee,
             status = "SUCCESS",
-            providerName = "SmartLink Official Registry Gateway"
+            providerName = resolvedProvider,
+            photoBase64 = cleanPhoto
         )
         db.insertVerification(record)
-        recordVerificationTransaction(user.uid, serviceType, ref, cleanId, slipFormat, fee, before, after, tracking, "VERIFICATION_ENGINE")
+        recordVerificationTransaction(
+            userId = user.uid,
+            serviceType = serviceType,
+            ref = ref,
+            cleanId = cleanId,
+            slipFormat = slipFormat,
+            fee = fee,
+            before = before,
+            after = after,
+            tracking = tracking,
+            portal = resolvedProvider.uppercase().replace(" ", "_")
+        )
         loadUserSession(updatedUser)
         Result.success(record)
     }
@@ -1556,8 +1865,6 @@ class SmartLinkRepository(context: Context) {
         val txType = when (serviceType) {
             VerificationType.BVN, VerificationType.BVN_PHONE -> TransactionType.BVN_VERIFICATION
             VerificationType.CAC -> TransactionType.CAC_VERIFICATION
-            VerificationType.TIN -> TransactionType.TIN_VERIFICATION
-            VerificationType.BANK_ACCOUNT -> TransactionType.BANK_VERIFICATION
             else -> TransactionType.NIN_VERIFICATION
         }
         db.insertTransaction(
@@ -1596,6 +1903,30 @@ class SmartLinkRepository(context: Context) {
         val missing = service.fields.firstOrNull { it.required && fieldValues[it.name].isNullOrBlank() }
         if (missing != null) {
             return@withContext Result.failure(IllegalArgumentException("${missing.label} is required."))
+        }
+        service.fields.forEach { field ->
+            val rawVal = fieldValues[field.name].orEmpty().trim()
+            if (rawVal.isNotEmpty() || field.required) {
+                when (field.type) {
+                    com.example.model.FieldType.NUMBER -> {
+                        val check = if (field.name.contains("bvn", ignoreCase = true) || field.label.contains("BVN", ignoreCase = true)) {
+                            Formatters.validateBvn(rawVal)
+                        } else {
+                            Formatters.validateNin(rawVal)
+                        }
+                        if (!check.valid) return@withContext Result.failure(IllegalArgumentException("${field.label}: ${check.error}"))
+                    }
+                    com.example.model.FieldType.PHONE -> {
+                        val check = Formatters.validateNigerianPhone(rawVal)
+                        if (!check.valid) return@withContext Result.failure(IllegalArgumentException("${field.label}: ${check.error}"))
+                    }
+                    com.example.model.FieldType.EMAIL -> {
+                        val check = Formatters.validateEmail(rawVal)
+                        if (!check.valid) return@withContext Result.failure(IllegalArgumentException("${field.label}: ${check.error}"))
+                    }
+                    else -> Unit
+                }
+            }
         }
 
         val bearer = activeBearerToken()

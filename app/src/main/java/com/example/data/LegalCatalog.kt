@@ -40,7 +40,7 @@ object LegalCatalog {
                     title = "2. Information Collected & Purpose",
                     paragraphs = listOf(
                         "Account Information: Full name, email address, Nigerian phone number, and encrypted transaction PIN hashes.",
-                        "Verification Inputs: 11-digit NIN, BVN, RC/BN corporate numbers, or TIN identifiers submitted strictly with data owner consent for real-time verification."
+                        "Verification Inputs: 11-digit NIN, BVN, or RC/BN corporate numbers submitted strictly with data owner consent for real-time verification."
                     )
                 ),
                 LegalSection(
@@ -74,9 +74,10 @@ object LegalCatalog {
                     )
                 ),
                 LegalSection(
-                    title = "2. Authorized Verification Usage",
+                    title = "2. Authorized Verification Usage & Lookup Fees",
                     paragraphs = listOf(
                         "Users must obtain explicit, verifiable consent from an identity holder before performing NIN, BVN, or demographic queries.",
+                        "If an invalid or incorrect NIN or BVN is submitted and returns 'No Record Found' or 'Invalid ID', a ₦50 registry query fee is deducted from your wallet instead of the full slip or card price.",
                         "Misuse of identity slips or falsification of printed records is strictly prohibited."
                     )
                 )
@@ -107,23 +108,32 @@ object LegalCatalog {
         ),
         LegalDocument(
             id = "refund-policy",
-            title = "Refund & Reversal Policy",
-            shortTitle = "Refund Policy",
+            title = "Refund, Invalid ID Fee & Failover Policy",
+            shortTitle = "Refund & Lookup Policy",
             category = "PAYMENTS_WALLET",
-            summary = "Covers instant automatic reversals for failed VTU/bill transactions and non-refundable completed identity lookups.",
-            version = "2.1.0 (Active)",
-            lastUpdated = "October 05, 2026",
+            summary = "Covers automatic reversals for failed VTU/bill transactions, ₦50 deduction for invalid/not-found NIN or BVN queries, and provider outage failover.",
+            version = "2.3.0 (Active)",
+            lastUpdated = "December 09, 2026",
             highlights = listOf(
-                "Automatic wallet refund when a bill or VTU provider fails to deliver",
-                "Completed registry lookups and issued exam PINs cannot be reversed",
-                "24-hour resolution desk via WhatsApp or email"
+                "Invalid or wrong NIN/BVN ('No Record Found') deducts ₦50 instead of full slip/card price",
+                "Identro-to-Lumiid automatic failover runs ONLY on provider downtime, never on invalid IDs",
+                "Zero deduction if both verification providers are unreachable",
+                "Automatic wallet refund when a VTU or utility bill provider fails"
             ),
             sections = listOf(
                 LegalSection(
-                    title = "1. Failed Transactions",
+                    title = "1. Invalid or Non-Existent NIN / BVN Queries (₦50 Fee)",
                     paragraphs = listOf(
-                        "If a VTU data bundle, electricity token, or cable subscription fails after debit, the exact amount is reversed back into your SmartLink wallet.",
-                        "Successfully queried NIMC/NIBSS/CAC records or generated scratch card ePINs are final."
+                        "When you submit an invalid or wrong 11-digit NIN or BVN and the primary provider returns 'Record Not Found' or 'Invalid ID', the system immediately halts without contacting backup providers.",
+                        "In such cases, you are charged a ₦50 verification attempt fee rather than the full slip or card generation price (e.g., ₦180 / ₦200)."
+                    ),
+                    callout = "Invalid NIN or BVN lookup ('No Record Found') deducts ₦50 only — never the full slip or card fee."
+                ),
+                LegalSection(
+                    title = "2. Provider Failover & Failed Transactions",
+                    paragraphs = listOf(
+                        "If the primary identity provider (Identro) is unreachable or experiencing gateway issues, SmartLink NG automatically checks the backup provider (Lumiid) so your verification succeeds without failing.",
+                        "If both providers are unreachable, no wallet deduction is made. Successfully queried records, generated slips/cards, and VTU data/bills follow standard instant settlement rules."
                     )
                 )
             )
@@ -133,19 +143,21 @@ object LegalCatalog {
             title = "KYC & Identity Verification Consent Notice",
             shortTitle = "KYC Consent Notice",
             category = "DATA_VERIFICATION",
-            summary = "Mandatory NDPA 2023 consent disclosure for NIN, vNIN, BVN, phone lookup, and slip generation services.",
-            version = "2.3.0 (Active)",
-            lastUpdated = "October 12, 2026",
+            summary = "Mandatory NDPA 2023 consent disclosure, ₦50 invalid-lookup charge notice, and compliance rules for NIN and BVN slip/card generation.",
+            version = "2.4.0 (Active)",
+            lastUpdated = "December 09, 2026",
             highlights = listOf(
-                "Explicit subject consent required per lookup",
+                "Explicit subject consent required per lookup under NDPA 2023",
+                "₦50 charge applies if entered NIN/BVN returns 'No Record Found'",
                 "Masked ID storage and QR authenticity verification",
                 "Compliant with NIMC & CBN data protection standards"
             ),
             sections = listOf(
                 LegalSection(
-                    title = "1. Lawful Basis for Processing",
+                    title = "1. Lawful Basis & Fee Transparency",
                     paragraphs = listOf(
-                        "Every NIN or BVN verification initiated on SmartLink NG requires confirmation that the identity owner authorized the check for legitimate KYC, employment, banking, or personal retrieval purposes."
+                        "Every NIN or BVN verification initiated on SmartLink NG requires confirmation that the identity owner authorized the check for legitimate KYC, employment, banking, or personal retrieval purposes.",
+                        "Verify digits carefully before submitting: if the submitted NIN or BVN is invalid or returns no record, a ₦50 lookup fee is deducted rather than the full slip/card price, and no secondary provider retry is performed."
                     )
                 )
             )

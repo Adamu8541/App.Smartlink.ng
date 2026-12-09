@@ -197,15 +197,28 @@ fun ManualServiceScreen(
                             } else {
                                 val kbType = when (field.type) {
                                     FieldType.NUMBER -> KeyboardType.Number
-                                    FieldType.PHONE -> KeyboardType.Phone
+                                    FieldType.PHONE -> KeyboardType.Number
                                     FieldType.EMAIL -> KeyboardType.Email
                                     else -> KeyboardType.Text
                                 }
+                                val ruleHint = when (field.type) {
+                                    FieldType.NUMBER -> "${currentVal.length}/11 digits • Numbers only"
+                                    FieldType.PHONE -> "${currentVal.length}/11 digits • Must start with 0"
+                                    else -> null
+                                }
                                 OutlinedTextField(
                                     value = currentVal,
-                                    onValueChange = { fieldValues[field.name] = it },
+                                    onValueChange = { input ->
+                                        fieldValues[field.name] = when (field.type) {
+                                            FieldType.NUMBER -> Formatters.filterDigits(input, 11)
+                                            FieldType.PHONE -> Formatters.filterNigerianPhoneInput(input)
+                                            else -> input
+                                        }
+                                        errorMsg = null
+                                    },
                                     label = { Text(field.label) },
                                     placeholder = { Text(field.placeholder) },
+                                    supportingText = ruleHint?.let { hint -> { Text(hint) } },
                                     keyboardOptions = KeyboardOptions(keyboardType = kbType),
                                     minLines = if (field.type == FieldType.TEXTAREA) 3 else 1,
                                     singleLine = field.type != FieldType.TEXTAREA,

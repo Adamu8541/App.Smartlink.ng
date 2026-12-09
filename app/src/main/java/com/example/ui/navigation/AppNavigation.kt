@@ -87,8 +87,6 @@ private fun navigateToService(service: ServiceItem, navController: NavHostContro
         "vtu_data" -> Route.Bills("DATA", "MTN")
         "vtu_electricity" -> Route.Bills("ELECTRICITY", "IKEDC")
         "vtu_cable" -> Route.Bills("CABLE_TV", "DSTV")
-        "vtu_internet" -> Route.Bills("INTERNET", "SMILE")
-        "vtu_betting" -> Route.Bills("BETTING", "SPORTYBET")
         "edu_waec" -> Route.Bills("EDUCATION", "WAEC")
         "edu_neco" -> Route.Bills("EDUCATION", "NECO")
         "edu_jamb" -> Route.Bills("EDUCATION", "JAMB")
@@ -109,6 +107,7 @@ fun AppNavigation(viewModel: SmartLinkViewModel) {
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val selectedReceiptTx by viewModel.selectedReceiptTx.collectAsStateWithLifecycle()
     val selectedVerificationRecord by viewModel.selectedVerificationRecord.collectAsStateWithLifecycle()
+    val lastAutoSavedSlipPath by viewModel.lastAutoSavedSlipPath.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(statusMessage) {
@@ -337,6 +336,7 @@ fun AppNavigation(viewModel: SmartLinkViewModel) {
     selectedVerificationRecord?.let { rec ->
         VerificationSlipDialog(
             record = rec,
+            autoSavedLocation = lastAutoSavedSlipPath,
             onDismiss = { viewModel.dismissVerificationSlip() },
             onCopied = { msg -> viewModel.postMessage(msg) },
             onFetchServerPdf = { slipId -> viewModel.fetchServerSlipPdfBytes(slipId) }

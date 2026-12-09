@@ -148,7 +148,10 @@ data class NinVerifyApiRequest(
     val nin: String,
     val generateSlip: Boolean = true,
     val format: String = "standard",
-    val includeRawData: Boolean = false
+    val includeRawData: Boolean = false,
+    val provider: String = "identro",
+    val preferProvider: String = provider,
+    val noFailoverOnInvalid: Boolean = true
 )
 
 @Serializable
@@ -162,7 +165,10 @@ data class VninVerifyApiRequest(
 data class BvnVerifyApiRequest(
     val bvn: String,
     val generateSlip: Boolean = true,
-    val format: String = "bvn_slip"
+    val format: String = "bvn_slip",
+    val provider: String = "identro",
+    val preferProvider: String = provider,
+    val noFailoverOnInvalid: Boolean = true
 )
 
 @Serializable
