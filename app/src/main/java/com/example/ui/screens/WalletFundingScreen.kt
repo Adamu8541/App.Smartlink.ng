@@ -23,15 +23,20 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -46,7 +51,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,6 +61,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -78,7 +86,10 @@ fun WalletFundingScreen(
 ) {
     val context = LocalContext.current
     val user by viewModel.currentUser.collectAsStateWithLifecycle()
+    val hideBalance by viewModel.hideBalance.collectAsStateWithLifecycle()
     val transactions by viewModel.transactions.collectAsStateWithLifecycle()
+    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
     val activeUser = user ?: return
     val virtualAccount = remember(activeUser.uid) { viewModel.getVirtualAccount(activeUser) }
 
@@ -103,31 +114,34 @@ fun WalletFundingScreen(
     ) {
         item {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier.testTag("wallet_back_button")
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("wallet_back_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                    Text("Naira Wallet & Funding", style = MaterialTheme.typography.titleLarge)
                 }
-                Column {
-                    Text("Wallet Funding Portal", style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        text = "Current Balance: ${Formatters.formatNaira(activeUser.walletBalance, true)}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = EmeraldSuccess
-                    )
+                IconButton(
+                    onClick = { viewModel.refreshData() },
+                    modifier = Modifier.testTag("wallet_refresh_balance_button")
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Sync Wallet Balance")
                 }
             }
         }
 
-        // Dedicated Virtual Account Card
+        // Wallet Balance & Dedicated Virtual Account Hero Card
         item {
-            Card(
+            Surface(
                 shape = MaterialTheme.shapes.large,
-                colors = CardDefaults.cardColors(containerColor = NavyPrimary),
+                color = NavyDeep,
+                shadowElevation = 2.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -144,9 +158,48 @@ fun WalletFundingScreen(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, tint = EmeraldSuccess, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "AVAILABLE WALLET BALANCE",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.85f)
+                            )
+                        }
+                        IconButton(
+                            onClick = { viewModel.toggleBalanceVisibility() },
+                            modifier = Modifier.testTag("wallet_toggle_visibility")
+                        ) {
+                            Icon(
+                                imageVector = if (hideBalance) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                contentDescription = "Toggle Wallet Balance Visibility",
+                                tint = Color.White
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = if (hideBalance) "₦ •••••••" else Formatters.formatNaira(activeUser.walletBalance, true),
+                        fontFamily = FontFamily.SansSerif,
+                        style = MaterialTheme.typography.displaySmall,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.testTag("wallet_screen_balance")
+                    )
+
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.2f))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Default.AccountBalance, contentDescription = null, tint = EmeraldSuccess)
+                            Icon(Icons.Default.AccountBalance, contentDescription = null, tint = EmeraldSuccess, modifier = Modifier.size(16.dp))
                             Text(
                                 text = "DEDICATED VIRTUAL ACCOUNT",
                                 style = MaterialTheme.typography.labelSmall,
@@ -368,6 +421,7 @@ fun WalletFundingScreen(
                     }
 
                     Button(
+                        enabled = !isBusy,
                         onClick = {
                             errorMsg = null
                             val amt = amountInput.toDoubleOrNull() ?: 0.0
@@ -383,8 +437,10 @@ fun WalletFundingScreen(
                                 }
                             }
                             val channel = if (fundingTab == 0) "PalmPay Virtual Account" else "Debit Card Gateway"
-                            viewModel.fundWallet(amt, channel)
-                                .onFailure { errorMsg = it.message }
+                            scope.launch {
+                                viewModel.fundWallet(amt, channel)
+                                    .onFailure { errorMsg = it.message }
+                            }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess),
                         modifier = Modifier

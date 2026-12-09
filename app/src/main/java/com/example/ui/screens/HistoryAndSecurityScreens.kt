@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -48,6 +49,7 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -68,6 +70,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.model.TransactionType
 import com.example.ui.SmartLinkViewModel
+import com.example.ui.components.WalletBalancePill
 import com.example.ui.components.copyToClipboard
 import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.CrimsonError
@@ -79,14 +82,21 @@ import com.example.util.Formatters
 @Composable
 fun HistoryScreen(
     viewModel: SmartLinkViewModel,
+    onOpenWalletFunding: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val user by viewModel.currentUser.collectAsStateWithLifecycle()
+    val hideBalance by viewModel.hideBalance.collectAsStateWithLifecycle()
     val transactions by viewModel.transactions.collectAsStateWithLifecycle()
     val verifications by viewModel.verifications.collectAsStateWithLifecycle()
     val filings by viewModel.cacApplications.collectAsStateWithLifecycle()
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
+
+    LaunchedEffect(user?.uid) {
+        viewModel.refreshHistorySilently()
+    }
 
     val q = searchQuery.trim().lowercase()
     val filteredTx = remember(transactions, q) {
@@ -113,7 +123,31 @@ fun HistoryScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Text("Activity & Receipt Ledger", style = MaterialTheme.typography.headlineSmall)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Activity Ledger", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    IconButton(
+                        onClick = { viewModel.refreshData() },
+                        modifier = Modifier.testTag("history_refresh_button")
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh History")
+                    }
+                    user?.let {
+                        WalletBalancePill(
+                            balance = it.walletBalance,
+                            hideBalance = hideBalance,
+                            onClick = onOpenWalletFunding
+                        )
+                    }
+                }
+            }
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
                 value = searchQuery,
@@ -134,19 +168,19 @@ fun HistoryScreen(
                 Tab(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    text = { Text("Wallet (${filteredTx.size})") },
+                    text = { Text("Wallet (${filteredTx.size})", maxLines = 1, softWrap = false) },
                     modifier = Modifier.testTag("history_tab_wallet")
                 )
                 Tab(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    text = { Text("Slips (${filteredVer.size})") },
+                    text = { Text("Slips (${filteredVer.size})", maxLines = 1, softWrap = false) },
                     modifier = Modifier.testTag("history_tab_slips")
                 )
                 Tab(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
-                    text = { Text("Filings (${filteredFilings.size})") },
+                    text = { Text("Filings (${filteredFilings.size})", maxLines = 1, softWrap = false) },
                     modifier = Modifier.testTag("history_tab_filings")
                 )
             }
@@ -219,8 +253,9 @@ fun HistoryScreen(
                                 )
                             }
                             val isCredit = tx.type == TransactionType.WALLET_FUNDING
+                            val totalAmt = kotlin.math.abs(tx.amount + tx.fee)
                             Text(
-                                text = (if (isCredit) "+" else "-") + Formatters.formatNaira(tx.amount + tx.fee, true),
+                                text = (if (isCredit) "+" else "-") + Formatters.formatNaira(totalAmt, true),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = if (isCredit) EmeraldSuccess else MaterialTheme.colorScheme.onSurface,
                                 fontWeight = FontWeight.Bold
@@ -297,12 +332,14 @@ fun HistoryScreen(
 fun SecurityScreen(
     viewModel: SmartLinkViewModel,
     onOpenLegalCenter: () -> Unit,
+    onOpenWalletFunding: () -> Unit = {},
     onSignedOut: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val user by viewModel.currentUser.collectAsStateWithLifecycle()
+    val hideBalance by viewModel.hideBalance.collectAsStateWithLifecycle()
     val apiKeys by viewModel.apiKeys.collectAsStateWithLifecycle()
     val isDarkMode by viewModel.isDarkMode.collectAsStateWithLifecycle()
     val newlyCreatedKey by viewModel.newlyGeneratedApiKey.collectAsStateWithLifecycle()
@@ -360,13 +397,18 @@ fun SecurityScreen(
                     ) {
                         Icon(Icons.Default.Person, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     }
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(activeUser.fullName, style = MaterialTheme.typography.titleMedium)
                         Text(activeUser.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(
                             text = "Role: ${activeUser.role.name} • Ref: ${activeUser.referralCode}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
+                        )
+                        WalletBalancePill(
+                            balance = activeUser.walletBalance,
+                            hideBalance = hideBalance,
+                            onClick = onOpenWalletFunding
                         )
                     }
                 }

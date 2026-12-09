@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -69,6 +70,8 @@ import com.example.model.UserRole
 import com.example.ui.SmartLinkViewModel
 import com.example.ui.components.ServiceCatalogCard
 import com.example.ui.components.ServiceIconBox
+import com.example.ui.components.SmartLinkLogoMark
+import com.example.ui.components.WalletBalancePill
 import com.example.ui.components.openWhatsAppDesk
 import com.example.ui.theme.BlueAccent
 import com.example.ui.theme.CrimsonError
@@ -121,14 +124,40 @@ fun DashboardScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Greeting Header
+        // Brand & Greeting Header
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SmartLinkLogoMark(compact = true)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        IconButton(
+                            onClick = { viewModel.toggleDarkMode() },
+                            modifier = Modifier.testTag("dashboard_theme_toggle")
+                        ) {
+                            Icon(
+                                imageVector = if (isDarkMode) Icons.Default.LightMode else Icons.Default.DarkMode,
+                                contentDescription = "Toggle Dark Theme"
+                            )
+                        }
+                        IconButton(
+                            onClick = { viewModel.refreshData() },
+                            modifier = Modifier.testTag("dashboard_refresh_button")
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Refresh Ledger")
+                        }
+                        IconButton(
+                            onClick = onOpenSecurity,
+                            modifier = Modifier.testTag("dashboard_security_button")
+                        ) {
+                            Icon(Icons.Default.Security, contentDescription = "Account & Security")
+                        }
+                    }
+                }
+                Column {
                     Text(
                         text = "Welcome, ${activeUser.fullName.substringBefore(" ")}",
                         style = MaterialTheme.typography.headlineSmall,
@@ -140,38 +169,16 @@ fun DashboardScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    IconButton(
-                        onClick = { viewModel.toggleDarkMode() },
-                        modifier = Modifier.testTag("dashboard_theme_toggle")
-                    ) {
-                        Icon(
-                            imageVector = if (isDarkMode) Icons.Default.LightMode else Icons.Default.DarkMode,
-                            contentDescription = "Toggle Dark Theme"
-                        )
-                    }
-                    IconButton(
-                        onClick = { viewModel.refreshData() },
-                        modifier = Modifier.testTag("dashboard_refresh_button")
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Refresh Ledger")
-                    }
-                    IconButton(
-                        onClick = onOpenSecurity,
-                        modifier = Modifier.testTag("dashboard_security_button")
-                    ) {
-                        Icon(Icons.Default.Security, contentDescription = "Account & Security")
-                    }
-                }
             }
         }
 
         // Navy Wallet Card
         item {
-            Card(
+            Surface(
                 shape = MaterialTheme.shapes.large,
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = Color.Transparent)
+                color = NavyDeep,
+                shadowElevation = 2.dp,
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Box(
                     modifier = Modifier
@@ -196,9 +203,9 @@ fun DashboardScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = "SMARTLINK NAIRA WALLET",
+                                    text = "AVAILABLE WALLET BALANCE",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.8f)
+                                    color = Color.White.copy(alpha = 0.85f)
                                 )
                             }
                             IconButton(
@@ -215,9 +222,11 @@ fun DashboardScreen(
 
                         Text(
                             text = if (hideBalance) "₦ •••••••" else Formatters.formatNaira(activeUser.walletBalance, true),
+                            fontFamily = FontFamily.SansSerif,
                             style = MaterialTheme.typography.displaySmall,
                             color = Color.White,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.testTag("dashboard_wallet_balance")
                         )
 
                         Text(
@@ -444,10 +453,14 @@ fun DashboardScreen(
 
 @Composable
 fun ServicesExplorerScreen(
+    viewModel: SmartLinkViewModel,
     onOpenService: (ServiceItem) -> Unit,
+    onOpenWalletFunding: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val user by viewModel.currentUser.collectAsStateWithLifecycle()
+    val hideBalance by viewModel.hideBalance.collectAsStateWithLifecycle()
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf(ServiceCategory.ALL) }
 
@@ -471,7 +484,24 @@ fun ServicesExplorerScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Text("All SmartLink Solutions", style = MaterialTheme.typography.headlineSmall)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "All Solutions",
+                    style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.weight(1f)
+                )
+                user?.let {
+                    WalletBalancePill(
+                        balance = it.walletBalance,
+                        hideBalance = hideBalance,
+                        onClick = onOpenWalletFunding
+                    )
+                }
+            }
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
                 value = searchQuery,

@@ -6,7 +6,7 @@ import androidx.compose.ui.graphics.Color
 val NavyPrimary = Color(0xFF0F2D5C)
 val NavyDeep = Color(0xFF0A1E3F)
 val BlueAccent = Color(0xFF17407E)
-val SkySoft = Color(0xFFE8F0FE)
+val NeutralContainer = Color(0xFFF1F5F9)
 
 // NIMC & Success Accents
 val EmeraldSuccess = Color(0xFF10B981)

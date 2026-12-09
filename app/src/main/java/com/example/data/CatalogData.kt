@@ -27,14 +27,6 @@ object CatalogData {
             price = 200.0,
             dimensions = "CR80 Plastic Card Size",
             description = "High-fidelity wallet-sized CR80 plastic ID card layout with 2D QR code."
-        ),
-        SlipFormatOption(
-            id = "NIN_PREMIUM_GREEN",
-            name = "Improved Green Slip",
-            badge = "Guilloche",
-            price = 250.0,
-            dimensions = "Digital ID Card",
-            description = "Official green guilloche security pattern digital NIN slip."
         )
     )
 
@@ -89,7 +81,7 @@ object CatalogData {
             id = "id_slip_gen",
             name = "NIN ID Card & Slip Generation",
             category = ServiceCategory.IDENTITY,
-            description = "Generate and preview printable Regular, Green Guilloche, and CR80 Plastic NIN slips.",
+            description = "Generate and preview printable Regular and Premium CR80 Plastic NIN slips.",
             price = 200.0,
             actionLabel = "Generate NIN Slip",
             badge = "Printable"
@@ -99,18 +91,20 @@ object CatalogData {
             name = "NIN Search by Phone",
             category = ServiceCategory.IDENTITY,
             description = "Retrieve and verify NIN identity records using registered 11-digit Nigerian phone number.",
-            price = 500.0,
-            actionLabel = "Lookup NIN by Phone",
-            badge = "Instant"
+            priceLabel = "Coming Soon",
+            actionLabel = "Coming Soon",
+            badge = "Coming Soon",
+            processingTime = "Coming Soon"
         ),
         ServiceItem(
             id = "id_nin_demography",
             name = "NIN Demographic Search",
             category = ServiceCategory.IDENTITY,
             description = "Lookup NIMC identity record using First Name, Surname, Gender, and Date of Birth.",
-            price = 600.0,
-            actionLabel = "Search Demographics",
-            badge = "Registry"
+            priceLabel = "Coming Soon",
+            actionLabel = "Coming Soon",
+            badge = "Coming Soon",
+            processingTime = "Coming Soon"
         ),
         ServiceItem(
             id = "id_nin_val",
@@ -386,22 +380,6 @@ object CatalogData {
                 ServiceField("office", "Preferred NIS Passport Office", FieldType.TEXT, "e.g. Abuja HQ, Alausa Lagos, Kano"),
                 ServiceField("phone", "Applicant Phone Number", FieldType.PHONE, "e.g. 08031234567")
             )
-        ),
-        ServiceItem(
-            id = "cred_driver_license",
-            name = "FRSC Driver License Check",
-            category = ServiceCategory.GOVERNMENT,
-            description = "Validate FRSC driver license authenticity, class, issuing state, and expiry status.",
-            price = 750.0,
-            actionLabel = "Verify License"
-        ),
-        ServiceItem(
-            id = "cred_voter_card",
-            name = "INEC Voter Card (VIN)",
-            category = ServiceCategory.GOVERNMENT,
-            description = "Verify Permanent Voter Card (PVC) registration details and polling unit.",
-            price = 500.0,
-            actionLabel = "Verify VIN"
         ),
 
         // 7. ICT & PORTALS

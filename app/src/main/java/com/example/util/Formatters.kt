@@ -126,22 +126,12 @@ object Formatters {
                     ValidationResult(true, formattedValue = clean)
                 }
             }
-            VerificationType.DRIVER_LICENSE -> {
-                val stripped = clean.replace("[\\s\\-]".toRegex(), "")
-                if (stripped.length !in 8..15) ValidationResult(false, "Driver license must be 8–15 characters.")
-                else ValidationResult(true, formattedValue = stripped.uppercase())
-            }
             VerificationType.PASSPORT -> {
                 if (!clean.matches(Regex("^[A-Za-z0-9]{7,10}$"))) {
                     ValidationResult(false, "Passport number must be 7–10 alphanumeric characters.")
                 } else {
                     ValidationResult(true, formattedValue = clean.uppercase())
                 }
-            }
-            VerificationType.VOTER_CARD -> {
-                val stripped = clean.replace("[\\s\\-]".toRegex(), "")
-                if (stripped.length !in 10..20) ValidationResult(false, "VIN must be 10–20 characters.")
-                else ValidationResult(true, formattedValue = stripped.uppercase())
             }
         }
     }

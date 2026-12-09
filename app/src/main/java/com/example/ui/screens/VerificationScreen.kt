@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -39,6 +40,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
@@ -55,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -62,6 +65,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.CatalogData
 import com.example.model.VerificationType
 import com.example.ui.SmartLinkViewModel
+import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.NimcGreen
@@ -91,8 +95,6 @@ fun VerificationScreen(
             "id_cac_verification" -> VerificationType.CAC
             "id_tin_verification" -> VerificationType.TIN
             "id_bank_account_verification" -> VerificationType.BANK_ACCOUNT
-            "cred_driver_license" -> VerificationType.DRIVER_LICENSE
-            "cred_voter_card" -> VerificationType.VOTER_CARD
             else -> VerificationType.NIN
         }
     }
@@ -138,6 +140,7 @@ fun VerificationScreen(
     val selectedSlip = slipOptions.firstOrNull { it.id == selectedSlipId }
     val activeFee = selectedSlip?.price ?: selectedType.defaultFee
     val walletBalance = user?.walletBalance ?: 0.0
+    val isComingSoon = selectedType == VerificationType.NIN_PHONE || selectedType == VerificationType.NIN_DEMOGRAPHY
 
     val inputLabel = when (selectedType) {
         VerificationType.NIN -> "11-Digit National Identification Number (NIN)"
@@ -147,9 +150,7 @@ fun VerificationScreen(
         VerificationType.CAC -> "RC / BN Number or Registered Company Name"
         VerificationType.TIN -> "FIRS / JTB Tax Identification Number (TIN)"
         VerificationType.BANK_ACCOUNT -> "10-Digit NUBAN Account Number"
-        VerificationType.DRIVER_LICENSE -> "FRSC Driver License Number"
         VerificationType.PASSPORT -> "International Passport Number"
-        VerificationType.VOTER_CARD -> "INEC Voter Identification Number (VIN)"
     }
 
     val inputPlaceholder = when (selectedType) {
@@ -160,9 +161,7 @@ fun VerificationScreen(
         VerificationType.CAC -> "e.g. RC 9347502"
         VerificationType.TIN -> "e.g. 12345678-0001"
         VerificationType.BANK_ACCOUNT -> "e.g. 0123456789"
-        VerificationType.DRIVER_LICENSE -> "e.g. KJA12345AA90"
         VerificationType.PASSPORT -> "e.g. A12345678"
-        VerificationType.VOTER_CARD -> "e.g. 90F5B01234567890"
     }
 
     LazyColumn(
@@ -187,6 +186,7 @@ fun VerificationScreen(
                     Text(selectedType.title, style = MaterialTheme.typography.titleLarge)
                     Text(
                         text = "Wallet Balance: ${Formatters.formatNaira(walletBalance, true)}",
+                        fontFamily = FontFamily.SansSerif,
                         style = MaterialTheme.typography.labelMedium,
                         color = EmeraldSuccess
                     )
@@ -203,10 +203,15 @@ fun VerificationScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 VerificationType.entries.forEach { type ->
+                    val chipLabel = when (type) {
+                        VerificationType.NIN_PHONE -> "NIN Phone (Soon)"
+                        VerificationType.NIN_DEMOGRAPHY -> "NIN Demography (Soon)"
+                        else -> type.name.replace("_", " ")
+                    }
                     FilterChip(
                         selected = selectedType == type,
                         onClick = { selectedType = type },
-                        label = { Text(type.name.replace("_", " ")) },
+                        label = { Text(chipLabel) },
                         modifier = Modifier.testTag("ver_type_${type.name.lowercase()}")
                     )
                 }
@@ -223,6 +228,63 @@ fun VerificationScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    if (isComingSoon) {
+                        Surface(
+                            color = AmberAccent.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, AmberAccent.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Schedule,
+                                        contentDescription = "Coming Soon",
+                                        tint = AmberAccent
+                                    )
+                                    Text(
+                                        text = "Coming Soon",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = AmberAccent,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Text(
+                                    text = "${selectedType.title.replace(" (Coming Soon)", "")} is currently undergoing NIMC gateway upgrade and will be enabled shortly.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                OutlinedButton(
+                                    onClick = { selectedType = VerificationType.NIN },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("switch_to_nin_button")
+                                ) {
+                                    Text("Use 11-Digit NIN Verification")
+                                }
+                            }
+                        }
+
+                        Button(
+                            enabled = false,
+                            onClick = {},
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("verification_submit_button")
+                        ) {
+                            Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Coming Soon")
+                        }
+                    } else {
                     if (selectedType == VerificationType.BANK_ACCOUNT) {
                         ExposedDropdownMenuBox(
                             expanded = bankDropdownExpanded,
@@ -477,6 +539,7 @@ fun VerificationScreen(
                         Icon(Icons.Default.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("Verify & Generate Slip (${Formatters.formatNaira(activeFee)})")
+                    }
                     }
                 }
             }

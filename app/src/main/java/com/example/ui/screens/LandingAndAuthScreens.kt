@@ -40,6 +40,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,7 +56,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -238,7 +242,7 @@ fun LandingScreen(
                 LandingFeatureRow(
                     icon = Icons.Default.Fingerprint,
                     title = "NIN, BVN & Slip Generation",
-                    subtitle = "Regular, Premium CR80 Plastic, and Green Guilloche identity slips with QR seals."
+                    subtitle = "Regular and Premium CR80 Plastic identity slips with QR seals."
                 )
                 LandingFeatureRow(
                     icon = Icons.Default.Business,
@@ -431,6 +435,9 @@ fun AuthScreen(
     var acceptedPolicies by remember { mutableStateOf(false) }
     var acceptedKycLaw by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
+    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val cloudSync by viewModel.cloudSyncState.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
 
     Box(
         modifier = modifier
@@ -681,7 +688,18 @@ fun AuthScreen(
                         }
                     }
 
+                    Text(
+                        text = if (cloudSync.supabaseConfigured) {
+                            "Cloud Auth: Supabase + ${cloudSync.backendHost}"
+                        } else {
+                            "Backend API: ${cloudSync.backendHost}"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
                     Button(
+                        enabled = !isBusy,
                         onClick = {
                             localError = null
                             if (isRegisterMode) {
@@ -689,13 +707,17 @@ fun AuthScreen(
                                     localError = "Please accept both legal & NDPA consent checkboxes to continue."
                                     return@Button
                                 }
-                                viewModel.register(fullName, email, phone, password)
-                                    .onSuccess { onAuthenticated() }
-                                    .onFailure { localError = it.message }
+                                scope.launch {
+                                    viewModel.register(fullName, email, phone, password)
+                                        .onSuccess { onAuthenticated() }
+                                        .onFailure { localError = it.message }
+                                }
                             } else {
-                                viewModel.signIn(email, password)
-                                    .onSuccess { onAuthenticated() }
-                                    .onFailure { localError = it.message }
+                                scope.launch {
+                                    viewModel.signIn(email, password)
+                                        .onSuccess { onAuthenticated() }
+                                        .onFailure { localError = it.message }
+                                }
                             }
                         },
                         modifier = Modifier
@@ -703,9 +725,19 @@ fun AuthScreen(
                             .height(48.dp)
                             .testTag("auth_submit_button")
                     ) {
-                        Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (isRegisterMode) "Create Account & Enter Portal" else "Sign In to Portal")
+                        if (isBusy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Connecting...")
+                        } else {
+                            Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (isRegisterMode) "Create Account & Enter Portal" else "Sign In to Portal")
+                        }
                     }
                 }
             }
@@ -723,6 +755,8 @@ fun ForgotPasswordScreen(
     var email by remember { mutableStateOf("") }
     var newPassword by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
 
     Box(
         modifier = modifier
@@ -788,17 +822,20 @@ fun ForgotPasswordScreen(
                         )
                     }
                     Button(
+                        enabled = !isBusy,
                         onClick = {
-                            viewModel.resetPassword(email, newPassword)
-                                .onSuccess { onDone() }
-                                .onFailure { errorMsg = it.message }
+                            scope.launch {
+                                viewModel.resetPassword(email, newPassword)
+                                    .onSuccess { onDone() }
+                                    .onFailure { errorMsg = it.message }
+                            }
                         },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
                             .testTag("reset_submit_button")
                     ) {
-                        Text("Update Password")
+                        Text(if (isBusy) "Processing..." else "Update Password")
                     }
                 }
             }

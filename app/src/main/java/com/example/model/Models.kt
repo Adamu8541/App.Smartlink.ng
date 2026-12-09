@@ -119,16 +119,14 @@ data class CustomerValidationInfo(
 @Serializable
 enum class VerificationType(val title: String, val category: String, val defaultFee: Double) {
     NIN("NIN Identity Verification", "IDENTITY", 500.0),
-    NIN_PHONE("NIN With Phone Number", "IDENTITY", 500.0),
-    NIN_DEMOGRAPHY("NIN Demography Lookup", "IDENTITY", 600.0),
+    NIN_PHONE("NIN With Phone Number (Coming Soon)", "IDENTITY", 500.0),
+    NIN_DEMOGRAPHY("NIN Demography Lookup (Coming Soon)", "IDENTITY", 600.0),
     BVN("BVN Banking Verification", "IDENTITY", 500.0),
     BVN_PHONE("BVN Phone Retrieval", "IDENTITY", 500.0),
     CAC("CAC Corporate Verification", "CORPORATE", 500.0),
     TIN("TIN Tax Verification", "TAX", 500.0),
     BANK_ACCOUNT("Bank Account Name Inquiry", "IDENTITY", 100.0),
-    DRIVER_LICENSE("FRSC Driver License", "CREDENTIAL", 750.0),
-    PASSPORT("NIS Passport Check", "CREDENTIAL", 1000.0),
-    VOTER_CARD("INEC Voter Card (VIN)", "CREDENTIAL", 500.0)
+    PASSPORT("NIS Passport Check", "CREDENTIAL", 1000.0)
 }
 
 @Serializable

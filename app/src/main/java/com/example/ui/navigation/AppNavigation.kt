@@ -242,7 +242,9 @@ fun AppNavigation(viewModel: SmartLinkViewModel) {
 
                         composable<Route.Services> {
                             ServicesExplorerScreen(
-                                onOpenService = { service -> navigateToService(service, navController) }
+                                viewModel = viewModel,
+                                onOpenService = { service -> navigateToService(service, navController) },
+                                onOpenWalletFunding = { navigateTopLevel(Route.WalletFunding) }
                             )
                         }
 
@@ -282,13 +284,17 @@ fun AppNavigation(viewModel: SmartLinkViewModel) {
                         }
 
                         composable<Route.History> {
-                            HistoryScreen(viewModel = viewModel)
+                            HistoryScreen(
+                                viewModel = viewModel,
+                                onOpenWalletFunding = { navigateTopLevel(Route.WalletFunding) }
+                            )
                         }
 
                         composable<Route.Security> {
                             SecurityScreen(
                                 viewModel = viewModel,
                                 onOpenLegalCenter = { navController.navigate(Route.LegalCenter) },
+                                onOpenWalletFunding = { navigateTopLevel(Route.WalletFunding) },
                                 onSignedOut = {
                                     navController.navigate(Route.Landing) {
                                         popUpTo(0) { inclusive = true }
@@ -330,7 +336,8 @@ fun AppNavigation(viewModel: SmartLinkViewModel) {
         VerificationSlipDialog(
             record = rec,
             onDismiss = { viewModel.dismissVerificationSlip() },
-            onCopied = { msg -> viewModel.postMessage(msg) }
+            onCopied = { msg -> viewModel.postMessage(msg) },
+            onFetchServerPdf = { slipId -> viewModel.fetchServerSlipPdfBytes(slipId) }
         )
     }
 }

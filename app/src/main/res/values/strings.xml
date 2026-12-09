@@ -4,4 +4,8 @@
     <string name="brand_legal_name">Smart Link Computer Business (CAC RC 9347502)</string>
     <string name="support_email">Smartlinkcomputerbusiness@gmail.com</string>
     <string name="support_phone">+234 808 549 0982</string>
+    <string name="action_save_pdf">Save PDF</string>
+    <string name="action_share_pdf">Share PDF</string>
+    <string name="action_open_pdf">Open PDF</string>
+    <string name="action_sync_cloud">Sync Cloud</string>
 </resources>

@@ -2,6 +2,7 @@ package com.example.ui
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
 import com.example.data.CatalogData
 import com.example.data.SmartLinkRepository
 import com.example.model.BillCategoryType
@@ -16,9 +17,11 @@ import com.example.model.VerificationRecord
 import com.example.model.VerificationType
 import com.example.model.VirtualAccountInfo
 import com.example.model.WalletTransaction
+import com.example.network.CloudSyncState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 class SmartLinkViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -30,9 +33,13 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
     val cacApplications: StateFlow<List<CacFilingApplication>> = repository.cacApplications
     val apiKeys: StateFlow<List<DeveloperApiKey>> = repository.apiKeys
     val isDarkMode: StateFlow<Boolean> = repository.isDarkMode
+    val cloudSyncState: StateFlow<CloudSyncState> = repository.cloudSyncState
 
     private val _hideBalance = MutableStateFlow(false)
     val hideBalance: StateFlow<Boolean> = _hideBalance.asStateFlow()
+
+    private val _isBusy = MutableStateFlow(false)
+    val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
@@ -45,6 +52,12 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _newlyGeneratedApiKey = MutableStateFlow<String?>(null)
     val newlyGeneratedApiKey: StateFlow<String?> = _newlyGeneratedApiKey.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            repository.syncCloudData()
+        }
+    }
 
     fun toggleBalanceVisibility() {
         _hideBalance.value = !_hideBalance.value
@@ -84,35 +97,68 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun refreshData() {
         repository.refreshUserCollections()
-        _statusMessage.value = "Wallet ledger and verification records synchronized."
+        viewModelScope.launch {
+            val res = repository.syncCloudData()
+            res.onSuccess { state ->
+                _statusMessage.value = if (state.isLiveSession) {
+                    "Synced live ledger & ${state.providerStatuses.size} gateway statuses from ${state.backendHost}."
+                } else {
+                    "Synced ${state.providerStatuses.size} gateway statuses (${state.backendHost})."
+                }
+            }.onFailure { err ->
+                _statusMessage.value = "Local cache refreshed; cloud sync note: ${err.message}"
+            }
+        }
+    }
+
+    fun refreshHistorySilently() {
+        repository.refreshUserCollections()
+        viewModelScope.launch {
+            repository.syncCloudData()
+        }
     }
 
     fun getVirtualAccount(user: UserProfile): VirtualAccountInfo = repository.getVirtualAccount(user)
 
-    fun signIn(email: String, password: String): Result<UserProfile> {
-        val result = repository.signIn(email, password)
-        result.onFailure { _statusMessage.value = it.message }
-        return result
+    suspend fun signIn(email: String, password: String): Result<UserProfile> {
+        _isBusy.value = true
+        return try {
+            val result = repository.signIn(email, password)
+            result.onFailure { _statusMessage.value = it.message }
+            result
+        } finally {
+            _isBusy.value = false
+        }
     }
 
-    fun register(fullName: String, email: String, phone: String, password: String): Result<UserProfile> {
-        val result = repository.register(fullName, email, phone, password)
-        result.onSuccess {
-            _statusMessage.value = "Welcome to SmartLink NG! ₦5,000 starter credit added."
-        }.onFailure {
-            _statusMessage.value = it.message
+    suspend fun register(fullName: String, email: String, phone: String, password: String): Result<UserProfile> {
+        _isBusy.value = true
+        return try {
+            val result = repository.register(fullName, email, phone, password)
+            result.onSuccess {
+                _statusMessage.value = "Welcome to SmartLink NG!"
+            }.onFailure {
+                _statusMessage.value = it.message
+            }
+            result
+        } finally {
+            _isBusy.value = false
         }
-        return result
     }
 
-    fun resetPassword(email: String, newPassword: String): Result<Unit> {
-        val result = repository.resetPassword(email, newPassword)
-        result.onSuccess {
-            _statusMessage.value = "Password reset successfully. You can now sign in."
-        }.onFailure {
-            _statusMessage.value = it.message
+    suspend fun resetPassword(email: String, newPassword: String): Result<Unit> {
+        _isBusy.value = true
+        return try {
+            val result = repository.resetPassword(email, newPassword)
+            result.onSuccess {
+                _statusMessage.value = "Password recovery request processed."
+            }.onFailure {
+                _statusMessage.value = it.message
+            }
+            result
+        } finally {
+            _isBusy.value = false
         }
-        return result
     }
 
     fun signOut() {
@@ -121,22 +167,27 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
         _selectedVerificationRecord.value = null
     }
 
-    fun fundWallet(amount: Double, channel: String): Result<WalletTransaction> {
-        val res = repository.fundWallet(amount, channel)
-        res.onSuccess { tx ->
-            _statusMessage.value = "Wallet credited via $channel!"
-            _selectedReceiptTx.value = tx
-        }.onFailure {
-            _statusMessage.value = it.message
+    suspend fun fundWallet(amount: Double, channel: String): Result<WalletTransaction> {
+        _isBusy.value = true
+        return try {
+            val res = repository.fundWallet(amount, channel)
+            res.onSuccess { tx ->
+                _statusMessage.value = "Wallet credited via $channel!"
+                _selectedReceiptTx.value = tx
+            }.onFailure {
+                _statusMessage.value = it.message
+            }
+            res
+        } finally {
+            _isBusy.value = false
         }
-        return res
     }
 
-    fun validateCustomer(category: BillCategoryType, provider: BillProvider, customerId: String): CustomerValidationInfo {
+    suspend fun validateCustomer(category: BillCategoryType, provider: BillProvider, customerId: String): CustomerValidationInfo {
         return repository.validateCustomer(category, provider, customerId)
     }
 
-    fun payBill(
+    suspend fun payBill(
         category: BillCategoryType,
         provider: BillProvider,
         plan: BillPlan?,
@@ -145,17 +196,22 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
         meterType: String?,
         pinInput: String?
     ): Result<WalletTransaction> {
-        val res = repository.executeBillPayment(category, provider, plan, customerId, amount, meterType, pinInput)
-        res.onSuccess { tx ->
-            _selectedReceiptTx.value = tx
-            _statusMessage.value = "${tx.serviceName} completed successfully!"
-        }.onFailure {
-            _statusMessage.value = it.message
+        _isBusy.value = true
+        return try {
+            val res = repository.executeBillPayment(category, provider, plan, customerId, amount, meterType, pinInput)
+            res.onSuccess { tx ->
+                _selectedReceiptTx.value = tx
+                _statusMessage.value = "${tx.serviceName} completed successfully!"
+            }.onFailure {
+                _statusMessage.value = it.message
+            }
+            res
+        } finally {
+            _isBusy.value = false
         }
-        return res
     }
 
-    fun runVerification(
+    suspend fun runVerification(
         serviceType: VerificationType,
         primaryInput: String,
         slipFormat: String,
@@ -165,33 +221,43 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
         extraDob: String = "15-04-1994",
         extraBank: String = ""
     ): Result<VerificationRecord> {
-        val res = repository.executeVerification(
-            serviceType = serviceType,
-            primaryInput = primaryInput,
-            slipFormat = slipFormat,
-            fee = fee,
-            extraName = extraName,
-            extraGender = extraGender,
-            extraDob = extraDob,
-            extraBank = extraBank
-        )
-        res.onSuccess { record ->
-            _selectedVerificationRecord.value = record
-            _statusMessage.value = "${serviceType.title} verified!"
-        }.onFailure {
-            _statusMessage.value = it.message
+        _isBusy.value = true
+        return try {
+            val res = repository.executeVerification(
+                serviceType = serviceType,
+                primaryInput = primaryInput,
+                slipFormat = slipFormat,
+                fee = fee,
+                extraName = extraName,
+                extraGender = extraGender,
+                extraDob = extraDob,
+                extraBank = extraBank
+            )
+            res.onSuccess { record ->
+                _selectedVerificationRecord.value = record
+                _statusMessage.value = "${serviceType.title} verified!"
+            }.onFailure {
+                _statusMessage.value = it.message
+            }
+            res
+        } finally {
+            _isBusy.value = false
         }
-        return res
     }
 
-    fun submitManualService(service: ServiceItem, fieldValues: Map<String, String>): Result<CacFilingApplication> {
-        val res = repository.submitManualService(service, fieldValues)
-        res.onSuccess { app ->
-            _statusMessage.value = "Submitted ${app.serviceName} (${app.id})."
-        }.onFailure {
-            _statusMessage.value = it.message
+    suspend fun submitManualService(service: ServiceItem, fieldValues: Map<String, String>): Result<CacFilingApplication> {
+        _isBusy.value = true
+        return try {
+            val res = repository.submitManualService(service, fieldValues)
+            res.onSuccess { app ->
+                _statusMessage.value = "Submitted ${app.serviceName} (${app.id})."
+            }.onFailure {
+                _statusMessage.value = it.message
+            }
+            res
+        } finally {
+            _isBusy.value = false
         }
-        return res
     }
 
     fun updateSecurity(
@@ -211,23 +277,36 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun createApiKey(name: String, env: String) {
-        val res = repository.createDeveloperApiKey(name, env)
-        res.onSuccess { (_, secret) ->
-            _newlyGeneratedApiKey.value = secret
-            _statusMessage.value = "Developer API Key generated."
-        }.onFailure {
-            _statusMessage.value = it.message
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val res = repository.createDeveloperApiKey(name, env)
+                res.onSuccess { (_, secret) ->
+                    _newlyGeneratedApiKey.value = secret
+                    _statusMessage.value = "Developer API Key generated."
+                }.onFailure {
+                    _statusMessage.value = it.message
+                }
+            } finally {
+                _isBusy.value = false
+            }
         }
     }
 
     fun revokeApiKey(keyId: String) {
-        repository.revokeDeveloperApiKey(keyId)
-        _statusMessage.value = "API key revoked."
+        viewModelScope.launch {
+            repository.revokeDeveloperApiKey(keyId)
+            _statusMessage.value = "API key revoked."
+        }
     }
 
     fun updateCacStatus(appId: String, status: String) {
         repository.updateCacApplicationStatus(appId, status)
         _statusMessage.value = "Filing $appId marked as $status."
+    }
+
+    suspend fun fetchServerSlipPdfBytes(slipId: String): ByteArray? {
+        return repository.fetchServerSlipPdfBytes(slipId)
     }
 
     fun findServiceById(serviceId: String): ServiceItem {

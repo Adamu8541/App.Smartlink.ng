@@ -43,10 +43,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -70,6 +73,8 @@ fun BillPaymentScreen(
     modifier: Modifier = Modifier
 ) {
     val user by viewModel.currentUser.collectAsStateWithLifecycle()
+    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
 
     val startCategory = remember(initialCategoryName) {
         BillCategoryType.entries.firstOrNull { it.name == initialCategoryName } ?: BillCategoryType.DATA
@@ -161,6 +166,7 @@ fun BillPaymentScreen(
                     Text("Bills, Data & Utilities", style = MaterialTheme.typography.titleLarge)
                     Text(
                         text = "Balance: ${Formatters.formatNaira(user?.walletBalance ?: 0.0, true)} • ${selectedCategory.eta}",
+                        fontFamily = FontFamily.SansSerif,
                         style = MaterialTheme.typography.labelMedium,
                         color = EmeraldSuccess
                     )
@@ -283,10 +289,13 @@ fun BillPaymentScreen(
 
                     if (selectedCategory.requiresValidation) {
                         OutlinedButton(
+                            enabled = !isBusy,
                             onClick = {
-                                val res = viewModel.validateCustomer(selectedCategory, selectedProvider, customerId)
-                                validationInfo = res
-                                if (!res.valid) errorMessage = res.errorMessage else errorMessage = null
+                                scope.launch {
+                                    val res = viewModel.validateCustomer(selectedCategory, selectedProvider, customerId)
+                                    validationInfo = res
+                                    if (!res.valid) errorMessage = res.errorMessage else errorMessage = null
+                                }
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -413,14 +422,16 @@ fun BillPaymentScreen(
                         errorMessage = "Select a plan or enter an amount greater than ₦0."
                         return@Button
                     }
-                    if (selectedCategory.requiresValidation && validationInfo?.valid != true) {
-                        validationInfo = viewModel.validateCustomer(selectedCategory, selectedProvider, customerId)
-                        if (validationInfo?.valid != true) {
-                            errorMessage = validationInfo?.errorMessage ?: "Please validate customer ID first."
-                            return@Button
+                    scope.launch {
+                        if (selectedCategory.requiresValidation && validationInfo?.valid != true) {
+                            validationInfo = viewModel.validateCustomer(selectedCategory, selectedProvider, customerId)
+                            if (validationInfo?.valid != true) {
+                                errorMessage = validationInfo?.errorMessage ?: "Please validate customer ID first."
+                                return@launch
+                            }
                         }
+                        showConfirmDialog = true
                     }
-                    showConfirmDialog = true
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -475,26 +486,29 @@ fun BillPaymentScreen(
             },
             confirmButton = {
                 Button(
+                    enabled = !isBusy,
                     onClick = {
-                        viewModel.payBill(
-                            category = selectedCategory,
-                            provider = selectedProvider,
-                            plan = if (requiresCustomAmount) null else selectedPlan,
-                            customerId = customerId,
-                            amount = effectiveAmount,
-                            meterType = if (selectedCategory == BillCategoryType.ELECTRICITY) meterType else null,
-                            pinInput = pinInput
-                        ).onSuccess {
-                            showConfirmDialog = false
-                            pinInput = ""
-                        }.onFailure {
-                            errorMessage = it.message
-                            showConfirmDialog = false
+                        scope.launch {
+                            viewModel.payBill(
+                                category = selectedCategory,
+                                provider = selectedProvider,
+                                plan = if (requiresCustomAmount) null else selectedPlan,
+                                customerId = customerId,
+                                amount = effectiveAmount,
+                                meterType = if (selectedCategory == BillCategoryType.ELECTRICITY) meterType else null,
+                                pinInput = pinInput
+                            ).onSuccess {
+                                showConfirmDialog = false
+                                pinInput = ""
+                            }.onFailure {
+                                errorMessage = it.message
+                                showConfirmDialog = false
+                            }
                         }
                     },
                     modifier = Modifier.testTag("bill_confirm_submit_button")
                 ) {
-                    Text("Confirm & Pay")
+                    Text(if (isBusy) "Processing..." else "Confirm & Pay")
                 }
             },
             dismissButton = {

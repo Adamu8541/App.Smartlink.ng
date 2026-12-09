@@ -12,7 +12,7 @@ import androidx.compose.ui.unit.dp
 private val SmartLinkLightColorScheme = lightColorScheme(
     primary = NavyPrimary,
     onPrimary = Color.White,
-    primaryContainer = SkySoft,
+    primaryContainer = NeutralContainer,
     onPrimaryContainer = NavyDeep,
     secondary = BlueAccent,
     onSecondary = Color.White,

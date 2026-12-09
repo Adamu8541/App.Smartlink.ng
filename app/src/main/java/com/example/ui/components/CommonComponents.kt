@@ -35,12 +35,12 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreditCard
-import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Gavel
-import androidx.compose.material.icons.filled.HowToVote
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.QrCode2
@@ -63,16 +63,24 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import com.example.util.PdfExportHelper
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -80,6 +88,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.R
 import com.example.model.ServiceCategory
 import com.example.model.ServiceItem
 import com.example.model.TransactionStatus
@@ -120,41 +129,54 @@ fun SmartLinkLogoMark(
     modifier: Modifier = Modifier,
     compact: Boolean = false
 ) {
-    Row(
+    Surface(
         modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        color = Color.White,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
     ) {
-        Box(
+        Image(
+            painter = painterResource(id = R.drawable.ic_smartlink_logo),
+            contentDescription = "SmartLink Nigeria Official Logo",
+            contentScale = ContentScale.Fit,
             modifier = Modifier
-                .size(if (compact) 34.dp else 40.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(
-                    Brush.linearGradient(listOf(NavyPrimary, BlueAccent))
-                ),
-            contentAlignment = Alignment.Center
+                .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = if (compact) 4.dp else 6.dp)
+                .height(if (compact) 30.dp else 38.dp)
+        )
+    }
+}
+
+@Composable
+fun WalletBalancePill(
+    balance: Double,
+    hideBalance: Boolean = false,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        color = NavyPrimary,
+        shape = RoundedCornerShape(50),
+        modifier = modifier.testTag("header_wallet_balance_pill")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Icon(
-                imageVector = Icons.Default.VerifiedUser,
-                contentDescription = "SmartLink NG Emblem",
-                tint = Color.White,
-                modifier = Modifier.size(if (compact) 20.dp else 24.dp)
+                imageVector = Icons.Default.AccountBalanceWallet,
+                contentDescription = "Wallet Balance",
+                tint = EmeraldSuccess,
+                modifier = Modifier.size(16.dp)
             )
-        }
-        Column {
             Text(
-                text = "SmartLink NG",
-                style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface,
+                text = if (hideBalance) "₦ •••••" else Formatters.formatNaira(balance, true),
+                fontFamily = FontFamily.SansSerif,
+                style = MaterialTheme.typography.labelLarge,
+                color = Color.White,
                 fontWeight = FontWeight.Bold
             )
-            if (!compact) {
-                Text(
-                    text = "CAC RC 9347502 • Verified Portal",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
         }
     }
 }
@@ -174,8 +196,6 @@ fun serviceIconFor(service: ServiceItem): Pair<ImageVector, Color> {
         service.id == "id_tin_verification" -> Icons.AutoMirrored.Filled.ReceiptLong to Color(0xFF0D9488)
         service.category == ServiceCategory.CAC -> Icons.Default.Business to NavyPrimary
         service.id == "gov_passport" -> Icons.Default.Public to NimcGreen
-        service.id == "cred_driver_license" -> Icons.Default.DirectionsCar to AmberAccent
-        service.id == "cred_voter_card" -> Icons.Default.HowToVote to Color(0xFF15803D)
         service.category == ServiceCategory.ICT -> Icons.Default.Code to Color(0xFF4F46E5)
         else -> Icons.Default.Badge to NavyPrimary
     }
@@ -263,6 +283,8 @@ fun ServiceCatalogCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
+        val isComingSoon = service.badge.equals("Coming Soon", ignoreCase = true) ||
+            service.actionLabel.equals("Coming Soon", ignoreCase = true)
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -275,14 +297,21 @@ fun ServiceCatalogCard(
                 ServiceIconBox(service = service)
                 val badgeLabel = service.badge ?: if (service.isWhatsAppDesk) "Desk" else service.processingTime
                 Surface(
-                    color = if (service.isWhatsAppDesk) EmeraldSuccess.copy(alpha = 0.14f)
-                    else MaterialTheme.colorScheme.primaryContainer,
+                    color = when {
+                        isComingSoon -> AmberAccent.copy(alpha = 0.14f)
+                        service.isWhatsAppDesk -> EmeraldSuccess.copy(alpha = 0.14f)
+                        else -> MaterialTheme.colorScheme.primaryContainer
+                    },
                     shape = RoundedCornerShape(50)
                 ) {
                     Text(
                         text = badgeLabel,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (service.isWhatsAppDesk) NimcGreen else MaterialTheme.colorScheme.onPrimaryContainer,
+                        color = when {
+                            isComingSoon -> AmberAccent
+                            service.isWhatsAppDesk -> NimcGreen
+                            else -> MaterialTheme.colorScheme.onPrimaryContainer
+                        },
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
@@ -316,13 +345,13 @@ fun ServiceCatalogCard(
                 Text(
                     text = priceText,
                     style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = if (isComingSoon) AmberAccent else MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "${service.actionLabel} →",
+                    text = if (isComingSoon) "Coming Soon" else "${service.actionLabel} →",
                     style = MaterialTheme.typography.labelMedium,
-                    color = EmeraldSuccess,
+                    color = if (isComingSoon) AmberAccent else EmeraldSuccess,
                     fontWeight = FontWeight.SemiBold
                 )
             }
@@ -337,6 +366,8 @@ fun TransactionReceiptDialog(
     onCopied: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var isExportingPdf by remember { mutableStateOf(false) }
     val qrPayload = remember(transaction.id) {
         "SMARTLINK_RECEIPT|REF=${transaction.reference}|SVC=${transaction.serviceName}|AMT=${transaction.amount}|STATUS=${transaction.status}"
     }
@@ -478,6 +509,54 @@ fun TransactionReceiptDialog(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     OutlinedButton(
+                        enabled = !isExportingPdf,
+                        onClick = {
+                            scope.launch {
+                                isExportingPdf = true
+                                PdfExportHelper.saveTransactionReceiptPdf(context, transaction)
+                                    .onSuccess { res -> onCopied("Saved PDF to ${res.displayLocation}") }
+                                    .onFailure { err -> onCopied("PDF export error: ${err.message}") }
+                                isExportingPdf = false
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("save_receipt_pdf_button")
+                    ) {
+                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isExportingPdf) "Saving..." else "Save PDF")
+                    }
+                    Button(
+                        enabled = !isExportingPdf,
+                        onClick = {
+                            scope.launch {
+                                isExportingPdf = true
+                                PdfExportHelper.createTransactionReceiptShareUri(context, transaction)
+                                    .onSuccess { (uri, _) ->
+                                        PdfExportHelper.sharePdf(context, uri, "SmartLink Receipt - ${transaction.reference}")
+                                    }
+                                    .onFailure { err -> onCopied("PDF share error: ${err.message}") }
+                                isExportingPdf = false
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("share_receipt_pdf_button")
+                    ) {
+                        Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Share PDF")
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
                         onClick = {
                             copyToClipboard(context, "Reference", transaction.reference)
                             onCopied("Reference ${transaction.reference} copied.")
@@ -491,7 +570,7 @@ fun TransactionReceiptDialog(
                         Spacer(Modifier.width(6.dp))
                         Text("Copy Ref")
                     }
-                    Button(
+                    OutlinedButton(
                         onClick = {
                             val summary = buildString {
                                 appendLine("SmartLink NG Official Receipt")
@@ -510,7 +589,7 @@ fun TransactionReceiptDialog(
                     ) {
                         Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Share")
+                        Text("Share Text")
                     }
                 }
             }
@@ -545,16 +624,14 @@ private fun ReceiptDetailRow(label: String, value: String, mono: Boolean = false
 fun VerificationSlipDialog(
     record: VerificationRecord,
     onDismiss: () -> Unit,
-    onCopied: (String) -> Unit
+    onCopied: (String) -> Unit,
+    onFetchServerPdf: (suspend (String) -> ByteArray?)? = null
 ) {
     val context = LocalContext.current
-    val isGreenSlip = record.slipFormat.contains("GREEN", ignoreCase = true)
+    val scope = rememberCoroutineScope()
+    var isExportingPdf by remember { mutableStateOf(false) }
     val isCardSlip = record.slipFormat.contains("CARD", ignoreCase = true) || record.slipFormat.contains("WHITE", ignoreCase = true)
-    val headerBg = when {
-        isGreenSlip -> NimcGreen
-        isCardSlip -> NavyPrimary
-        else -> NavyDeep
-    }
+    val headerBg = if (isCardSlip) NavyPrimary else NavyDeep
     val qrPayload = remember(record.id) {
         "SMARTLINK_VERIFICATION|REF=${record.reference}|TRK=${record.trackingId}|TYPE=${record.serviceType.name}|NAME=${record.fullName}|ID=${record.maskedId}"
     }
@@ -597,7 +674,7 @@ fun VerificationSlipDialog(
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(1.5.dp, headerBg),
-                    color = if (isGreenSlip) Color(0xFFF0FDF4) else Color(0xFFF8FAFC),
+                    color = Color(0xFFF8FAFC),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column {
@@ -708,7 +785,57 @@ fun VerificationSlipDialog(
                     }
                 }
 
-                // TODO: Export print-ready A4/CR80 PDF via Android PdfDocument when download directory export is needed
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        enabled = !isExportingPdf,
+                        onClick = {
+                            scope.launch {
+                                isExportingPdf = true
+                                val serverBytes = onFetchServerPdf?.invoke(record.id)
+                                PdfExportHelper.saveVerificationSlipPdf(context, record, serverBytes)
+                                    .onSuccess { res -> onCopied("Saved PDF to ${res.displayLocation}") }
+                                    .onFailure { err -> onCopied("PDF export error: ${err.message}") }
+                                isExportingPdf = false
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("save_slip_pdf_button")
+                    ) {
+                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isExportingPdf) "Saving..." else "Save PDF")
+                    }
+                    Button(
+                        enabled = !isExportingPdf,
+                        onClick = {
+                            scope.launch {
+                                isExportingPdf = true
+                                val serverBytes = onFetchServerPdf?.invoke(record.id)
+                                PdfExportHelper.createVerificationSlipShareUri(context, record, serverBytes)
+                                    .onSuccess { (uri, _) ->
+                                        PdfExportHelper.openPdf(context, uri, "SmartLink Slip - ${record.trackingId}")
+                                    }
+                                    .onFailure { err -> onCopied("PDF open error: ${err.message}") }
+                                isExportingPdf = false
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = headerBg),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("open_slip_pdf_button")
+                    ) {
+                        Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Open PDF")
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -727,28 +854,28 @@ fun VerificationSlipDialog(
                         Spacer(Modifier.width(6.dp))
                         Text("Copy ID")
                     }
-                    Button(
+                    OutlinedButton(
+                        enabled = !isExportingPdf,
                         onClick = {
-                            val summary = buildString {
-                                appendLine("SmartLink NG Verification Slip")
-                                appendLine("Service: ${record.serviceTitle}")
-                                appendLine("Name: ${record.fullName}")
-                                appendLine("Verified ID: ${record.verifiedId}")
-                                appendLine("Tracking ID: ${record.trackingId}")
-                                appendLine("Reference: ${record.reference}")
-                                appendLine("State/LGA: ${record.stateOfOrigin} / ${record.lga}")
+                            scope.launch {
+                                isExportingPdf = true
+                                val serverBytes = onFetchServerPdf?.invoke(record.id)
+                                PdfExportHelper.createVerificationSlipShareUri(context, record, serverBytes)
+                                    .onSuccess { (uri, _) ->
+                                        PdfExportHelper.sharePdf(context, uri, "SmartLink Verification Slip - ${record.trackingId}")
+                                    }
+                                    .onFailure { err -> onCopied("PDF share error: ${err.message}") }
+                                isExportingPdf = false
                             }
-                            sharePlainText(context, "SmartLink Slip - ${record.trackingId}", summary)
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = headerBg),
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
-                            .testTag("share_slip_button")
+                            .testTag("share_slip_pdf_button")
                     ) {
                         Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Share / Print")
+                        Text("Share PDF")
                     }
                 }
             }

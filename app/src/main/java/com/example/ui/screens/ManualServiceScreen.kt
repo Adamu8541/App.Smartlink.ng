@@ -42,12 +42,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -72,6 +75,8 @@ fun ManualServiceScreen(
     val service = remember(serviceId) { viewModel.findServiceById(serviceId) }
     val user by viewModel.currentUser.collectAsStateWithLifecycle()
     val filings by viewModel.cacApplications.collectAsStateWithLifecycle()
+    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
 
     val fieldValues = remember(service.id) {
         mutableStateMapOf<String, String>().apply {
@@ -107,6 +112,7 @@ fun ManualServiceScreen(
                     Text(service.name, style = MaterialTheme.typography.titleLarge)
                     Text(
                         text = "Balance: ${Formatters.formatNaira(user?.walletBalance ?: 0.0, true)} • SLA: ${service.processingTime}",
+                        fontFamily = FontFamily.SansSerif,
                         style = MaterialTheme.typography.labelMedium,
                         color = EmeraldSuccess
                     )
@@ -240,12 +246,15 @@ fun ManualServiceScreen(
                         }
 
                         Button(
+                            enabled = !isBusy,
                             onClick = {
                                 errorMsg = null
                                 submittedRef = null
-                                viewModel.submitManualService(service, fieldValues.toMap())
-                                    .onSuccess { app -> submittedRef = app.id }
-                                    .onFailure { errorMsg = it.message }
+                                scope.launch {
+                                    viewModel.submitManualService(service, fieldValues.toMap())
+                                        .onSuccess { app -> submittedRef = app.id }
+                                        .onFailure { errorMsg = it.message }
+                                }
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
