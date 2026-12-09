@@ -1,0 +1,538 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.CatalogData
+import com.example.model.VerificationType
+import com.example.ui.SmartLinkViewModel
+import com.example.ui.theme.EmeraldSuccess
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.NimcGreen
+import com.example.util.Formatters
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun VerificationScreen(
+    initialServiceId: String,
+    viewModel: SmartLinkViewModel,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val user by viewModel.currentUser.collectAsStateWithLifecycle()
+    val verifications by viewModel.verifications.collectAsStateWithLifecycle()
+    val coroutineScope = rememberCoroutineScope()
+
+    val initialType = remember(initialServiceId) {
+        when (initialServiceId) {
+            "id_nin_ver", "id_nin_val", "id_slip_gen" -> VerificationType.NIN
+            "id_nin_phone" -> VerificationType.NIN_PHONE
+            "id_nin_demography" -> VerificationType.NIN_DEMOGRAPHY
+            "id_bvn_ver", "id_premium_slip" -> VerificationType.BVN
+            "id_bvn_retrieval" -> VerificationType.BVN_PHONE
+            "id_cac_verification" -> VerificationType.CAC
+            "id_tin_verification" -> VerificationType.TIN
+            "id_bank_account_verification" -> VerificationType.BANK_ACCOUNT
+            "cred_driver_license" -> VerificationType.DRIVER_LICENSE
+            "cred_voter_card" -> VerificationType.VOTER_CARD
+            else -> VerificationType.NIN
+        }
+    }
+
+    var selectedType by remember(initialType) { mutableStateOf(initialType) }
+    var primaryInput by remember { mutableStateOf("") }
+    var extraName by remember { mutableStateOf("") }
+    var extraGender by remember { mutableStateOf("Male") }
+    var extraDob by remember { mutableStateOf("15-04-1994") }
+    var selectedBank by remember { mutableStateOf(CatalogData.nigerianBanks.first()) }
+    var bankDropdownExpanded by remember { mutableStateOf(false) }
+
+    val slipOptions = remember(selectedType, initialServiceId) {
+        when {
+            selectedType == VerificationType.NIN || selectedType == VerificationType.NIN_PHONE || selectedType == VerificationType.NIN_DEMOGRAPHY -> {
+                if (initialServiceId == "id_slip_gen") CatalogData.ninSlipOptions else CatalogData.ninSlipOptions
+            }
+            selectedType == VerificationType.BVN || selectedType == VerificationType.BVN_PHONE -> CatalogData.bvnSlipOptions
+            else -> emptyList()
+        }
+    }
+
+    var selectedSlipId by remember(slipOptions, initialServiceId) {
+        mutableStateOf(
+            when {
+                initialServiceId == "id_slip_gen" -> "NIN_PREMIUM_WHITE"
+                slipOptions.isNotEmpty() -> slipOptions.first().id
+                else -> "DIGITAL_REPORT"
+            }
+        )
+    }
+
+    var ndpaConsent by remember { mutableStateOf(false) }
+    var isProcessing by remember { mutableStateOf(false) }
+    var stepIndex by remember { mutableIntStateOf(0) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(selectedType) {
+        primaryInput = ""
+        errorMessage = null
+    }
+
+    val selectedSlip = slipOptions.firstOrNull { it.id == selectedSlipId }
+    val activeFee = selectedSlip?.price ?: selectedType.defaultFee
+    val walletBalance = user?.walletBalance ?: 0.0
+
+    val inputLabel = when (selectedType) {
+        VerificationType.NIN -> "11-Digit National Identification Number (NIN)"
+        VerificationType.NIN_PHONE, VerificationType.BVN_PHONE -> "Registered 11-Digit Nigerian Phone Number"
+        VerificationType.NIN_DEMOGRAPHY -> "Candidate Full Name (First & Surname)"
+        VerificationType.BVN -> "11-Digit Bank Verification Number (BVN)"
+        VerificationType.CAC -> "RC / BN Number or Registered Company Name"
+        VerificationType.TIN -> "FIRS / JTB Tax Identification Number (TIN)"
+        VerificationType.BANK_ACCOUNT -> "10-Digit NUBAN Account Number"
+        VerificationType.DRIVER_LICENSE -> "FRSC Driver License Number"
+        VerificationType.PASSPORT -> "International Passport Number"
+        VerificationType.VOTER_CARD -> "INEC Voter Identification Number (VIN)"
+    }
+
+    val inputPlaceholder = when (selectedType) {
+        VerificationType.NIN -> "e.g. 12345678901"
+        VerificationType.NIN_PHONE, VerificationType.BVN_PHONE -> "e.g. 08031234567"
+        VerificationType.NIN_DEMOGRAPHY -> "e.g. Abubakar Muhammad"
+        VerificationType.BVN -> "e.g. 22233344455"
+        VerificationType.CAC -> "e.g. RC 9347502"
+        VerificationType.TIN -> "e.g. 12345678-0001"
+        VerificationType.BANK_ACCOUNT -> "e.g. 0123456789"
+        VerificationType.DRIVER_LICENSE -> "e.g. KJA12345AA90"
+        VerificationType.PASSPORT -> "e.g. A12345678"
+        VerificationType.VOTER_CARD -> "e.g. 90F5B01234567890"
+    }
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.testTag("verification_back_button")
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(selectedType.title, style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        text = "Wallet Balance: ${Formatters.formatNaira(walletBalance, true)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = EmeraldSuccess
+                    )
+                }
+            }
+        }
+
+        // Verification Type Switcher
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                VerificationType.entries.forEach { type ->
+                    FilterChip(
+                        selected = selectedType == type,
+                        onClick = { selectedType = type },
+                        label = { Text(type.name.replace("_", " ")) },
+                        modifier = Modifier.testTag("ver_type_${type.name.lowercase()}")
+                    )
+                }
+            }
+        }
+
+        // Primary Input & Parameters Form
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (selectedType == VerificationType.BANK_ACCOUNT) {
+                        ExposedDropdownMenuBox(
+                            expanded = bankDropdownExpanded,
+                            onExpandedChange = { bankDropdownExpanded = !bankDropdownExpanded }
+                        ) {
+                            OutlinedTextField(
+                                value = selectedBank,
+                                onValueChange = {},
+                                readOnly = true,
+                                label = { Text("Select Nigerian Commercial Bank") },
+                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = bankDropdownExpanded) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                    .testTag("bank_picker_field")
+                            )
+                            ExposedDropdownMenu(
+                                expanded = bankDropdownExpanded,
+                                onDismissRequest = { bankDropdownExpanded = false }
+                            ) {
+                                CatalogData.nigerianBanks.forEach { bank ->
+                                    DropdownMenuItem(
+                                        text = { Text(bank) },
+                                        onClick = {
+                                            selectedBank = bank
+                                            bankDropdownExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    val useNumberPad = selectedType in listOf(
+                        VerificationType.NIN,
+                        VerificationType.BVN,
+                        VerificationType.NIN_PHONE,
+                        VerificationType.BVN_PHONE,
+                        VerificationType.BANK_ACCOUNT
+                    )
+
+                    OutlinedTextField(
+                        value = primaryInput,
+                        onValueChange = { primaryInput = it },
+                        label = { Text(inputLabel) },
+                        placeholder = { Text(inputPlaceholder) },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = if (useNumberPad) KeyboardType.Number else KeyboardType.Text
+                        ),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("verification_primary_input")
+                    )
+
+                    if (selectedType == VerificationType.NIN_DEMOGRAPHY) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = extraGender,
+                                onValueChange = { extraGender = it },
+                                label = { Text("Gender") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("verification_gender_input")
+                            )
+                            OutlinedTextField(
+                                value = extraDob,
+                                onValueChange = { extraDob = it },
+                                label = { Text("Date of Birth") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("verification_dob_input")
+                            )
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = extraName,
+                            onValueChange = { extraName = it },
+                            label = { Text("Holder Reference Name (Optional)") },
+                            placeholder = { Text("Leave blank to auto-resolve registry record") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("verification_optional_name_input")
+                        )
+                    }
+
+                    // Slip Format Options (NIN / BVN)
+                    if (slipOptions.isNotEmpty()) {
+                        Text(
+                            text = "Select Slip / Card Format",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        slipOptions.forEach { option ->
+                            val selected = selectedSlipId == option.id
+                            Surface(
+                                onClick = { selectedSlipId = option.id },
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                                ),
+                                color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                else MaterialTheme.colorScheme.surface,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("slip_option_${option.id.lowercase()}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RadioButton(
+                                        selected = selected,
+                                        onClick = { selectedSlipId = option.id }
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(option.name, style = MaterialTheme.typography.titleSmall)
+                                            Surface(
+                                                color = NimcGreen.copy(alpha = 0.14f),
+                                                shape = RoundedCornerShape(50)
+                                            ) {
+                                                Text(
+                                                    text = option.badge,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = NimcGreen,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = "${option.dimensions} • ${option.description}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Text(
+                                        text = Formatters.formatNaira(option.price),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Mandatory NDPA 2023 Consent Checkbox
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = ndpaConsent,
+                                onCheckedChange = { ndpaConsent = it },
+                                modifier = Modifier.testTag("verification_ndpa_checkbox")
+                            )
+                            Text(
+                                text = "I confirm explicit data-owner consent in compliance with NDPA 2023 before querying registry records.",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
+                    if (isProcessing) {
+                        val stepText = when (stepIndex) {
+                            1 -> "Step 1/3: Validating input format & wallet funds..."
+                            2 -> "Step 2/3: Querying SmartLink Registry Gateway..."
+                            else -> "Step 3/3: Signing QR seal & generating slip..."
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = stepText,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            LinearProgressIndicator(
+                                progress = { stepIndex / 3f },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+
+                    if (!errorMessage.isNullOrBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = errorMessage.orEmpty(),
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+
+                    Button(
+                        enabled = !isProcessing,
+                        onClick = {
+                            errorMessage = null
+                            if (!ndpaConsent) {
+                                errorMessage = "Please confirm NDPA 2023 identity-owner consent before proceeding."
+                                return@Button
+                            }
+                            val inputCheck = Formatters.validateVerificationInput(selectedType, primaryInput)
+                            if (!inputCheck.valid) {
+                                errorMessage = inputCheck.error
+                                return@Button
+                            }
+                            coroutineScope.launch {
+                                isProcessing = true
+                                stepIndex = 1
+                                delay(260)
+                                stepIndex = 2
+                                delay(320)
+                                stepIndex = 3
+                                delay(220)
+                                val result = viewModel.runVerification(
+                                    serviceType = selectedType,
+                                    primaryInput = primaryInput,
+                                    slipFormat = selectedSlip?.name ?: "Official Registry Report",
+                                    fee = activeFee,
+                                    extraName = extraName,
+                                    extraGender = extraGender,
+                                    extraDob = extraDob,
+                                    extraBank = if (selectedType == VerificationType.BANK_ACCOUNT) selectedBank else ""
+                                )
+                                isProcessing = false
+                                result.onFailure { errorMessage = it.message }
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("verification_submit_button")
+                    ) {
+                        Icon(Icons.Default.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Verify & Generate Slip (${Formatters.formatNaira(activeFee)})")
+                    }
+                }
+            }
+        }
+
+        // Recent Verifications
+        if (verifications.isNotEmpty()) {
+            item {
+                Text("Recent Identity Slips", style = MaterialTheme.typography.titleMedium)
+            }
+            items(verifications.take(5), key = { it.id }) { record ->
+                Card(
+                    onClick = { viewModel.openVerificationSlip(record) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ver_history_card_${record.id}"),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Badge,
+                            contentDescription = record.serviceTitle,
+                            tint = NimcGreen,
+                            modifier = Modifier.size(30.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(record.fullName, style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "${record.serviceTitle} • ${record.slipFormat}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "Ref: ${record.reference} • ${Formatters.formatDateTime(record.createdAt)}",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = "Verified",
+                            tint = EmeraldSuccess
+                        )
+                    }
+                }
+            }
+        }
+
+        item { Spacer(Modifier.height(12.dp)) }
+    }
+}

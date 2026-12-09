@@ -1,0 +1,486 @@
+package com.example.data
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import com.example.model.CacFilingApplication
+import com.example.model.DeveloperApiKey
+import com.example.model.TransactionStatus
+import com.example.model.TransactionType
+import com.example.model.UserProfile
+import com.example.model.UserRole
+import com.example.model.VerificationRecord
+import com.example.model.VerificationType
+import com.example.model.WalletTransaction
+
+class SmartLinkDatabaseHelper(context: Context) : SQLiteOpenHelper(
+    context,
+    DATABASE_NAME,
+    null,
+    DATABASE_VERSION
+) {
+    companion object {
+        private const val DATABASE_NAME = "smartlink_ng.db"
+        private const val DATABASE_VERSION = 1
+    }
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE users (
+                uid TEXT PRIMARY KEY,
+                email TEXT UNIQUE NOT NULL,
+                password TEXT NOT NULL,
+                full_name TEXT NOT NULL,
+                phone_number TEXT NOT NULL,
+                role TEXT NOT NULL,
+                wallet_balance REAL NOT NULL,
+                referral_code TEXT NOT NULL,
+                has_transaction_pin INTEGER NOT NULL DEFAULT 0,
+                pin_required INTEGER NOT NULL DEFAULT 0,
+                transaction_pin TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'ACTIVE',
+                created_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE transactions (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                reference TEXT NOT NULL,
+                type TEXT NOT NULL,
+                service_name TEXT NOT NULL,
+                description TEXT NOT NULL,
+                amount REAL NOT NULL,
+                fee REAL NOT NULL,
+                balance_before REAL NOT NULL,
+                balance_after REAL NOT NULL,
+                status TEXT NOT NULL,
+                recipient_details TEXT NOT NULL,
+                token_or_pin TEXT NOT NULL,
+                portal TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE verifications (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                service_type TEXT NOT NULL,
+                service_title TEXT NOT NULL,
+                reference TEXT NOT NULL,
+                tracking_id TEXT NOT NULL,
+                verified_id TEXT NOT NULL,
+                masked_id TEXT NOT NULL,
+                full_name TEXT NOT NULL,
+                gender TEXT NOT NULL,
+                date_of_birth TEXT NOT NULL,
+                phone_number TEXT NOT NULL,
+                state_of_origin TEXT NOT NULL,
+                lga TEXT NOT NULL,
+                address TEXT NOT NULL,
+                slip_format TEXT NOT NULL,
+                fee REAL NOT NULL,
+                status TEXT NOT NULL,
+                provider_name TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE cac_applications (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                service_id TEXT NOT NULL,
+                service_name TEXT NOT NULL,
+                proposed_name_1 TEXT NOT NULL,
+                proposed_name_2 TEXT NOT NULL,
+                nature_of_business TEXT NOT NULL,
+                applicant_name TEXT NOT NULL,
+                applicant_phone TEXT NOT NULL,
+                fee REAL NOT NULL,
+                status TEXT NOT NULL,
+                comments TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE api_keys (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                prefix TEXT NOT NULL,
+                masked_key TEXT NOT NULL,
+                environment TEXT NOT NULL,
+                status TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE app_prefs (
+                pref_key TEXT PRIMARY KEY,
+                pref_value TEXT NOT NULL
+            )
+            """.trimIndent()
+        )
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        db.execSQL("DROP TABLE IF EXISTS users")
+        db.execSQL("DROP TABLE IF EXISTS transactions")
+        db.execSQL("DROP TABLE IF EXISTS verifications")
+        db.execSQL("DROP TABLE IF EXISTS cac_applications")
+        db.execSQL("DROP TABLE IF EXISTS api_keys")
+        db.execSQL("DROP TABLE IF EXISTS app_prefs")
+        onCreate(db)
+    }
+
+    fun getPref(key: String): String? {
+        readableDatabase.rawQuery(
+            "SELECT pref_value FROM app_prefs WHERE pref_key = ?",
+            arrayOf(key)
+        ).use { cursor ->
+            return if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }
+
+    fun setPref(key: String, value: String?) {
+        if (value == null) {
+            writableDatabase.delete("app_prefs", "pref_key = ?", arrayOf(key))
+        } else {
+            val cv = ContentValues().apply {
+                put("pref_key", key)
+                put("pref_value", value)
+            }
+            writableDatabase.insertWithOnConflict("app_prefs", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        }
+    }
+
+    fun getUserByEmailAndPassword(email: String, password: String): UserProfile? {
+        readableDatabase.rawQuery(
+            "SELECT * FROM users WHERE lower(email) = lower(?) AND password = ? LIMIT 1",
+            arrayOf(email.trim(), password)
+        ).use { cursor ->
+            return if (cursor.moveToFirst()) cursorToUser(cursor) else null
+        }
+    }
+
+    fun getUserByEmail(email: String): UserProfile? {
+        readableDatabase.rawQuery(
+            "SELECT * FROM users WHERE lower(email) = lower(?) LIMIT 1",
+            arrayOf(email.trim())
+        ).use { cursor ->
+            return if (cursor.moveToFirst()) cursorToUser(cursor) else null
+        }
+    }
+
+    fun getUserByUid(uid: String): UserProfile? {
+        readableDatabase.rawQuery(
+            "SELECT * FROM users WHERE uid = ? LIMIT 1",
+            arrayOf(uid)
+        ).use { cursor ->
+            return if (cursor.moveToFirst()) cursorToUser(cursor) else null
+        }
+    }
+
+    fun insertUser(user: UserProfile, password: String) {
+        val cv = ContentValues().apply {
+            put("uid", user.uid)
+            put("email", user.email.trim().lowercase())
+            put("password", password)
+            put("full_name", user.fullName)
+            put("phone_number", user.phoneNumber)
+            put("role", user.role.name)
+            put("wallet_balance", user.walletBalance)
+            put("referral_code", user.referralCode)
+            put("has_transaction_pin", if (user.hasTransactionPin) 1 else 0)
+            put("pin_required", if (user.pinRequiredForTransactions) 1 else 0)
+            put("transaction_pin", user.transactionPin)
+            put("status", user.status)
+            put("created_at", user.createdAt)
+        }
+        writableDatabase.insertWithOnConflict("users", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun updateUser(user: UserProfile, newPassword: String? = null) {
+        val cv = ContentValues().apply {
+            put("email", user.email.trim().lowercase())
+            put("full_name", user.fullName)
+            put("phone_number", user.phoneNumber)
+            put("role", user.role.name)
+            put("wallet_balance", user.walletBalance)
+            put("has_transaction_pin", if (user.hasTransactionPin) 1 else 0)
+            put("pin_required", if (user.pinRequiredForTransactions) 1 else 0)
+            put("transaction_pin", user.transactionPin)
+            put("status", user.status)
+            if (newPassword != null) {
+                put("password", newPassword)
+            }
+        }
+        writableDatabase.update("users", cv, "uid = ?", arrayOf(user.uid))
+    }
+
+    fun updatePasswordByEmail(email: String, newPassword: String): Boolean {
+        val cv = ContentValues().apply { put("password", newPassword) }
+        return writableDatabase.update("users", cv, "lower(email) = lower(?)", arrayOf(email.trim())) > 0
+    }
+
+    fun getAllUsers(): List<UserProfile> {
+        val list = mutableListOf<UserProfile>()
+        readableDatabase.rawQuery("SELECT * FROM users ORDER BY created_at DESC", null).use { c ->
+            while (c.moveToNext()) list.add(cursorToUser(c))
+        }
+        return list
+    }
+
+    fun insertTransaction(tx: WalletTransaction) {
+        val cv = ContentValues().apply {
+            put("id", tx.id)
+            put("user_id", tx.userId)
+            put("reference", tx.reference)
+            put("type", tx.type.name)
+            put("service_name", tx.serviceName)
+            put("description", tx.description)
+            put("amount", tx.amount)
+            put("fee", tx.fee)
+            put("balance_before", tx.balanceBefore)
+            put("balance_after", tx.balanceAfter)
+            put("status", tx.status.name)
+            put("recipient_details", tx.recipientDetails)
+            put("token_or_pin", tx.tokenOrPin)
+            put("portal", tx.portal)
+            put("created_at", tx.createdAt)
+        }
+        writableDatabase.insertWithOnConflict("transactions", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun getTransactionsForUser(userId: String): List<WalletTransaction> {
+        val list = mutableListOf<WalletTransaction>()
+        readableDatabase.rawQuery(
+            "SELECT * FROM transactions WHERE user_id = ? ORDER BY created_at DESC",
+            arrayOf(userId)
+        ).use { c ->
+            while (c.moveToNext()) {
+                list.add(
+                    WalletTransaction(
+                        id = c.getString(c.getColumnIndexOrThrow("id")),
+                        userId = c.getString(c.getColumnIndexOrThrow("user_id")),
+                        reference = c.getString(c.getColumnIndexOrThrow("reference")),
+                        type = runCatching { TransactionType.valueOf(c.getString(c.getColumnIndexOrThrow("type"))) }
+                            .getOrDefault(TransactionType.VTU_DATA),
+                        serviceName = c.getString(c.getColumnIndexOrThrow("service_name")),
+                        description = c.getString(c.getColumnIndexOrThrow("description")),
+                        amount = c.getDouble(c.getColumnIndexOrThrow("amount")),
+                        fee = c.getDouble(c.getColumnIndexOrThrow("fee")),
+                        balanceBefore = c.getDouble(c.getColumnIndexOrThrow("balance_before")),
+                        balanceAfter = c.getDouble(c.getColumnIndexOrThrow("balance_after")),
+                        status = runCatching { TransactionStatus.valueOf(c.getString(c.getColumnIndexOrThrow("status"))) }
+                            .getOrDefault(TransactionStatus.SUCCESS),
+                        recipientDetails = c.getString(c.getColumnIndexOrThrow("recipient_details")),
+                        tokenOrPin = c.getString(c.getColumnIndexOrThrow("token_or_pin")),
+                        portal = c.getString(c.getColumnIndexOrThrow("portal")),
+                        createdAt = c.getLong(c.getColumnIndexOrThrow("created_at"))
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    fun insertVerification(v: VerificationRecord) {
+        val cv = ContentValues().apply {
+            put("id", v.id)
+            put("user_id", v.userId)
+            put("service_type", v.serviceType.name)
+            put("service_title", v.serviceTitle)
+            put("reference", v.reference)
+            put("tracking_id", v.trackingId)
+            put("verified_id", v.verifiedId)
+            put("masked_id", v.maskedId)
+            put("full_name", v.fullName)
+            put("gender", v.gender)
+            put("date_of_birth", v.dateOfBirth)
+            put("phone_number", v.phoneNumber)
+            put("state_of_origin", v.stateOfOrigin)
+            put("lga", v.lga)
+            put("address", v.address)
+            put("slip_format", v.slipFormat)
+            put("fee", v.fee)
+            put("status", v.status)
+            put("provider_name", v.providerName)
+            put("created_at", v.createdAt)
+        }
+        writableDatabase.insertWithOnConflict("verifications", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun getVerificationsForUser(userId: String): List<VerificationRecord> {
+        val list = mutableListOf<VerificationRecord>()
+        readableDatabase.rawQuery(
+            "SELECT * FROM verifications WHERE user_id = ? ORDER BY created_at DESC",
+            arrayOf(userId)
+        ).use { c ->
+            while (c.moveToNext()) {
+                list.add(
+                    VerificationRecord(
+                        id = c.getString(c.getColumnIndexOrThrow("id")),
+                        userId = c.getString(c.getColumnIndexOrThrow("user_id")),
+                        serviceType = runCatching { VerificationType.valueOf(c.getString(c.getColumnIndexOrThrow("service_type"))) }
+                            .getOrDefault(VerificationType.NIN),
+                        serviceTitle = c.getString(c.getColumnIndexOrThrow("service_title")),
+                        reference = c.getString(c.getColumnIndexOrThrow("reference")),
+                        trackingId = c.getString(c.getColumnIndexOrThrow("tracking_id")),
+                        verifiedId = c.getString(c.getColumnIndexOrThrow("verified_id")),
+                        maskedId = c.getString(c.getColumnIndexOrThrow("masked_id")),
+                        fullName = c.getString(c.getColumnIndexOrThrow("full_name")),
+                        gender = c.getString(c.getColumnIndexOrThrow("gender")),
+                        dateOfBirth = c.getString(c.getColumnIndexOrThrow("date_of_birth")),
+                        phoneNumber = c.getString(c.getColumnIndexOrThrow("phone_number")),
+                        stateOfOrigin = c.getString(c.getColumnIndexOrThrow("state_of_origin")),
+                        lga = c.getString(c.getColumnIndexOrThrow("lga")),
+                        address = c.getString(c.getColumnIndexOrThrow("address")),
+                        slipFormat = c.getString(c.getColumnIndexOrThrow("slip_format")),
+                        fee = c.getDouble(c.getColumnIndexOrThrow("fee")),
+                        status = c.getString(c.getColumnIndexOrThrow("status")),
+                        providerName = c.getString(c.getColumnIndexOrThrow("provider_name")),
+                        createdAt = c.getLong(c.getColumnIndexOrThrow("created_at"))
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    fun insertCacApplication(app: CacFilingApplication) {
+        val cv = ContentValues().apply {
+            put("id", app.id)
+            put("user_id", app.userId)
+            put("service_id", app.serviceId)
+            put("service_name", app.serviceName)
+            put("proposed_name_1", app.proposedName1)
+            put("proposed_name_2", app.proposedName2)
+            put("nature_of_business", app.natureOfBusiness)
+            put("applicant_name", app.applicantName)
+            put("applicant_phone", app.applicantPhone)
+            put("fee", app.fee)
+            put("status", app.status)
+            put("comments", app.comments)
+            put("created_at", app.createdAt)
+        }
+        writableDatabase.insertWithOnConflict("cac_applications", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun getCacApplicationsForUser(userId: String, includeAll: Boolean): List<CacFilingApplication> {
+        val list = mutableListOf<CacFilingApplication>()
+        val sql = if (includeAll) {
+            "SELECT * FROM cac_applications ORDER BY created_at DESC"
+        } else {
+            "SELECT * FROM cac_applications WHERE user_id = ? ORDER BY created_at DESC"
+        }
+        val args = if (includeAll) null else arrayOf(userId)
+        readableDatabase.rawQuery(sql, args).use { c ->
+            while (c.moveToNext()) {
+                list.add(
+                    CacFilingApplication(
+                        id = c.getString(c.getColumnIndexOrThrow("id")),
+                        userId = c.getString(c.getColumnIndexOrThrow("user_id")),
+                        serviceId = c.getString(c.getColumnIndexOrThrow("service_id")),
+                        serviceName = c.getString(c.getColumnIndexOrThrow("service_name")),
+                        proposedName1 = c.getString(c.getColumnIndexOrThrow("proposed_name_1")),
+                        proposedName2 = c.getString(c.getColumnIndexOrThrow("proposed_name_2")),
+                        natureOfBusiness = c.getString(c.getColumnIndexOrThrow("nature_of_business")),
+                        applicantName = c.getString(c.getColumnIndexOrThrow("applicant_name")),
+                        applicantPhone = c.getString(c.getColumnIndexOrThrow("applicant_phone")),
+                        fee = c.getDouble(c.getColumnIndexOrThrow("fee")),
+                        status = c.getString(c.getColumnIndexOrThrow("status")),
+                        comments = c.getString(c.getColumnIndexOrThrow("comments")),
+                        createdAt = c.getLong(c.getColumnIndexOrThrow("created_at"))
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    fun updateCacStatus(id: String, status: String, comments: String) {
+        val cv = ContentValues().apply {
+            put("status", status)
+            put("comments", comments)
+        }
+        writableDatabase.update("cac_applications", cv, "id = ?", arrayOf(id))
+    }
+
+    fun insertApiKey(key: DeveloperApiKey) {
+        val cv = ContentValues().apply {
+            put("id", key.id)
+            put("user_id", key.userId)
+            put("name", key.name)
+            put("prefix", key.prefix)
+            put("masked_key", key.maskedKey)
+            put("environment", key.environment)
+            put("status", key.status)
+            put("created_at", key.createdAt)
+        }
+        writableDatabase.insertWithOnConflict("api_keys", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun getApiKeysForUser(userId: String): List<DeveloperApiKey> {
+        val list = mutableListOf<DeveloperApiKey>()
+        readableDatabase.rawQuery(
+            "SELECT * FROM api_keys WHERE user_id = ? ORDER BY created_at DESC",
+            arrayOf(userId)
+        ).use { c ->
+            while (c.moveToNext()) {
+                list.add(
+                    DeveloperApiKey(
+                        id = c.getString(c.getColumnIndexOrThrow("id")),
+                        userId = c.getString(c.getColumnIndexOrThrow("user_id")),
+                        name = c.getString(c.getColumnIndexOrThrow("name")),
+                        prefix = c.getString(c.getColumnIndexOrThrow("prefix")),
+                        maskedKey = c.getString(c.getColumnIndexOrThrow("masked_key")),
+                        environment = c.getString(c.getColumnIndexOrThrow("environment")),
+                        status = c.getString(c.getColumnIndexOrThrow("status")),
+                        createdAt = c.getLong(c.getColumnIndexOrThrow("created_at"))
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    fun deleteApiKey(id: String) {
+        writableDatabase.delete("api_keys", "id = ?", arrayOf(id))
+    }
+
+    private fun cursorToUser(c: android.database.Cursor): UserProfile {
+        return UserProfile(
+            uid = c.getString(c.getColumnIndexOrThrow("uid")),
+            email = c.getString(c.getColumnIndexOrThrow("email")),
+            fullName = c.getString(c.getColumnIndexOrThrow("full_name")),
+            phoneNumber = c.getString(c.getColumnIndexOrThrow("phone_number")),
+            role = runCatching { UserRole.valueOf(c.getString(c.getColumnIndexOrThrow("role"))) }
+                .getOrDefault(UserRole.CUSTOMER),
+            walletBalance = c.getDouble(c.getColumnIndexOrThrow("wallet_balance")),
+            referralCode = c.getString(c.getColumnIndexOrThrow("referral_code")),
+            hasTransactionPin = c.getInt(c.getColumnIndexOrThrow("has_transaction_pin")) == 1,
+            pinRequiredForTransactions = c.getInt(c.getColumnIndexOrThrow("pin_required")) == 1,
+            transactionPin = c.getString(c.getColumnIndexOrThrow("transaction_pin")),
+            status = c.getString(c.getColumnIndexOrThrow("status")),
+            createdAt = c.getLong(c.getColumnIndexOrThrow("created_at"))
+        )
+    }
+}

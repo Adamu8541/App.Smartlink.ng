@@ -1,0 +1,336 @@
+package com.example.ui.navigation
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
+import com.example.model.ServiceItem
+import com.example.ui.SmartLinkViewModel
+import com.example.ui.components.TransactionReceiptDialog
+import com.example.ui.components.VerificationSlipDialog
+import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.BillPaymentScreen
+import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.ForgotPasswordScreen
+import com.example.ui.screens.HistoryScreen
+import com.example.ui.screens.LandingScreen
+import com.example.ui.screens.LegalCenterScreen
+import com.example.ui.screens.LegalDetailScreen
+import com.example.ui.screens.ManualServiceScreen
+import com.example.ui.screens.SecurityScreen
+import com.example.ui.screens.ServicesExplorerScreen
+import com.example.ui.screens.VerificationScreen
+import com.example.ui.screens.WalletFundingScreen
+import kotlinx.serialization.Serializable
+
+sealed interface Route {
+    @Serializable data object Landing : Route
+    @Serializable data class Auth(val isRegister: Boolean = false) : Route
+    @Serializable data object ForgotPassword : Route
+    @Serializable data object Dashboard : Route
+    @Serializable data object Services : Route
+    @Serializable data class Verification(val serviceId: String = "id_nin_ver") : Route
+    @Serializable data class Bills(val categoryName: String = "DATA", val providerCode: String = "") : Route
+    @Serializable data object WalletFunding : Route
+    @Serializable data class ManualService(val serviceId: String = "cac_biz_name") : Route
+    @Serializable data object History : Route
+    @Serializable data object Security : Route
+    @Serializable data object LegalCenter : Route
+    @Serializable data class LegalDetail(val docId: String) : Route
+}
+
+private data class TopNavItem(
+    val label: String,
+    val icon: ImageVector,
+    val route: Route,
+    val testTag: String
+)
+
+private fun navigateToService(service: ServiceItem, navController: NavHostController) {
+    val destination: Route = when (service.id) {
+        "vtu_data" -> Route.Bills("DATA", "MTN")
+        "vtu_electricity" -> Route.Bills("ELECTRICITY", "IKEDC")
+        "vtu_cable" -> Route.Bills("CABLE_TV", "DSTV")
+        "vtu_internet" -> Route.Bills("INTERNET", "SMILE")
+        "vtu_betting" -> Route.Bills("BETTING", "SPORTYBET")
+        "edu_waec" -> Route.Bills("EDUCATION", "WAEC")
+        "edu_neco" -> Route.Bills("EDUCATION", "NECO")
+        "edu_jamb" -> Route.Bills("EDUCATION", "JAMB")
+        "edu_nabteb" -> Route.Bills("EDUCATION", "NABTEB")
+        else -> if (service.fields.isNotEmpty() || service.isWhatsAppDesk) {
+            Route.ManualService(service.id)
+        } else {
+            Route.Verification(service.id)
+        }
+    }
+    navController.navigate(destination)
+}
+
+@Composable
+fun AppNavigation(viewModel: SmartLinkViewModel) {
+    val navController = rememberNavController()
+    val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
+    val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
+    val selectedReceiptTx by viewModel.selectedReceiptTx.collectAsStateWithLifecycle()
+    val selectedVerificationRecord by viewModel.selectedVerificationRecord.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(statusMessage) {
+        statusMessage?.let { msg ->
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearStatusMessage()
+        }
+    }
+
+    val startDestination: Route = remember {
+        if (viewModel.currentUser.value != null) Route.Dashboard else Route.Landing
+    }
+
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentDest = backStackEntry?.destination
+
+    val topDestinations = remember {
+        listOf(
+            TopNavItem("Home", Icons.Default.Home, Route.Dashboard, "nav_home"),
+            TopNavItem("Services", Icons.Default.Apps, Route.Services, "nav_services"),
+            TopNavItem("Bills", Icons.Default.Bolt, Route.Bills(), "nav_bills"),
+            TopNavItem("Wallet", Icons.Default.AccountBalanceWallet, Route.WalletFunding, "nav_wallet"),
+            TopNavItem("History", Icons.Default.History, Route.History, "nav_history")
+        )
+    }
+
+    val isAuthFlowRoute = currentDest?.hasRoute<Route.Landing>() == true ||
+        currentDest?.hasRoute<Route.Auth>() == true ||
+        currentDest?.hasRoute<Route.ForgotPassword>() == true
+    val showAppChrome = currentUser != null && !isAuthFlowRoute
+
+    val navigateTopLevel: (Route) -> Unit = { target ->
+        navController.navigate(target) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useNavRail = maxWidth >= 600.dp
+
+        Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            bottomBar = {
+                if (showAppChrome && !useNavRail) {
+                    NavigationBar {
+                        topDestinations.forEach { item ->
+                            val selected = currentDest?.hasRoute(item.route::class) == true
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { navigateTopLevel(item.route) },
+                                icon = { Icon(item.icon, contentDescription = item.label) },
+                                label = { Text(item.label) },
+                                modifier = Modifier.testTag(item.testTag)
+                            )
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (showAppChrome && useNavRail) {
+                    NavigationRail {
+                        topDestinations.forEach { item ->
+                            val selected = currentDest?.hasRoute(item.route::class) == true
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { navigateTopLevel(item.route) },
+                                icon = { Icon(item.icon, contentDescription = item.label) },
+                                label = { Text(item.label) },
+                                modifier = Modifier.testTag("${item.testTag}_rail")
+                            )
+                        }
+                    }
+                }
+
+                Box(modifier = Modifier.weight(1f)) {
+                    NavHost(
+                        navController = navController,
+                        startDestination = startDestination
+                    ) {
+                        composable<Route.Landing> {
+                            LandingScreen(
+                                onSignInClick = { navController.navigate(Route.Auth(isRegister = false)) },
+                                onRegisterClick = { navController.navigate(Route.Auth(isRegister = true)) },
+                                onOpenLegal = { navController.navigate(Route.LegalCenter) }
+                            )
+                        }
+
+                        composable<Route.Auth> { entry ->
+                            val args = entry.toRoute<Route.Auth>()
+                            AuthScreen(
+                                initialRegister = args.isRegister,
+                                viewModel = viewModel,
+                                onAuthenticated = {
+                                    navController.navigate(Route.Dashboard) {
+                                        popUpTo<Route.Landing> { inclusive = true }
+                                    }
+                                },
+                                onForgotPassword = { navController.navigate(Route.ForgotPassword) },
+                                onOpenLegalDoc = { docId -> navController.navigate(Route.LegalDetail(docId)) },
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable<Route.ForgotPassword> {
+                            ForgotPasswordScreen(
+                                viewModel = viewModel,
+                                onDone = { navController.popBackStack() },
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable<Route.Dashboard> {
+                            DashboardScreen(
+                                viewModel = viewModel,
+                                onOpenService = { service -> navigateToService(service, navController) },
+                                onOpenBills = { cat, prov -> navController.navigate(Route.Bills(cat, prov)) },
+                                onOpenWalletFunding = { navController.navigate(Route.WalletFunding) },
+                                onOpenSecurity = { navController.navigate(Route.Security) },
+                                onOpenAllServices = { navigateTopLevel(Route.Services) }
+                            )
+                        }
+
+                        composable<Route.Services> {
+                            ServicesExplorerScreen(
+                                onOpenService = { service -> navigateToService(service, navController) }
+                            )
+                        }
+
+                        composable<Route.Verification> { entry ->
+                            val args = entry.toRoute<Route.Verification>()
+                            VerificationScreen(
+                                initialServiceId = args.serviceId,
+                                viewModel = viewModel,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable<Route.Bills> { entry ->
+                            val args = entry.toRoute<Route.Bills>()
+                            BillPaymentScreen(
+                                initialCategoryName = args.categoryName,
+                                initialProviderCode = args.providerCode,
+                                viewModel = viewModel,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable<Route.WalletFunding> {
+                            WalletFundingScreen(
+                                viewModel = viewModel,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable<Route.ManualService> { entry ->
+                            val args = entry.toRoute<Route.ManualService>()
+                            ManualServiceScreen(
+                                serviceId = args.serviceId,
+                                viewModel = viewModel,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable<Route.History> {
+                            HistoryScreen(viewModel = viewModel)
+                        }
+
+                        composable<Route.Security> {
+                            SecurityScreen(
+                                viewModel = viewModel,
+                                onOpenLegalCenter = { navController.navigate(Route.LegalCenter) },
+                                onSignedOut = {
+                                    navController.navigate(Route.Landing) {
+                                        popUpTo(0) { inclusive = true }
+                                    }
+                                },
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable<Route.LegalCenter> {
+                            LegalCenterScreen(
+                                onOpenDocument = { docId -> navController.navigate(Route.LegalDetail(docId)) },
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable<Route.LegalDetail> { entry ->
+                            val args = entry.toRoute<Route.LegalDetail>()
+                            LegalDetailScreen(
+                                docId = args.docId,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    selectedReceiptTx?.let { tx ->
+        TransactionReceiptDialog(
+            transaction = tx,
+            onDismiss = { viewModel.dismissReceipt() },
+            onCopied = { msg -> viewModel.postMessage(msg) }
+        )
+    }
+
+    selectedVerificationRecord?.let { rec ->
+        VerificationSlipDialog(
+            record = rec,
+            onDismiss = { viewModel.dismissVerificationSlip() },
+            onCopied = { msg -> viewModel.postMessage(msg) }
+        )
+    }
+}

@@ -1,0 +1,666 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Gavel
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
+import com.example.model.TransactionType
+import com.example.ui.SmartLinkViewModel
+import com.example.ui.components.copyToClipboard
+import com.example.ui.theme.AmberAccent
+import com.example.ui.theme.CrimsonError
+import com.example.ui.theme.EmeraldSuccess
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.NimcGreen
+import com.example.util.Formatters
+
+@Composable
+fun HistoryScreen(
+    viewModel: SmartLinkViewModel,
+    modifier: Modifier = Modifier
+) {
+    val transactions by viewModel.transactions.collectAsStateWithLifecycle()
+    val verifications by viewModel.verifications.collectAsStateWithLifecycle()
+    val filings by viewModel.cacApplications.collectAsStateWithLifecycle()
+
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var searchQuery by remember { mutableStateOf("") }
+
+    val q = searchQuery.trim().lowercase()
+    val filteredTx = remember(transactions, q) {
+        transactions.filter {
+            q.isEmpty() || it.serviceName.lowercase().contains(q) || it.reference.lowercase().contains(q) || it.recipientDetails.lowercase().contains(q)
+        }
+    }
+    val filteredVer = remember(verifications, q) {
+        verifications.filter {
+            q.isEmpty() || it.fullName.lowercase().contains(q) || it.reference.lowercase().contains(q) || it.trackingId.lowercase().contains(q)
+        }
+    }
+    val filteredFilings = remember(filings, q) {
+        filings.filter {
+            q.isEmpty() || it.proposedName1.lowercase().contains(q) || it.serviceName.lowercase().contains(q) || it.id.lowercase().contains(q)
+        }
+    }
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Text("Activity & Receipt Ledger", style = MaterialTheme.typography.headlineSmall)
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Search reference, name, tracking ID...") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("history_search_input")
+            )
+            Spacer(Modifier.height(10.dp))
+            TabRow(
+                selectedTabIndex = selectedTab,
+                containerColor = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.clip(RoundedCornerShape(14.dp))
+            ) {
+                Tab(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    text = { Text("Wallet (${filteredTx.size})") },
+                    modifier = Modifier.testTag("history_tab_wallet")
+                )
+                Tab(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    text = { Text("Slips (${filteredVer.size})") },
+                    modifier = Modifier.testTag("history_tab_slips")
+                )
+                Tab(
+                    selected = selectedTab == 2,
+                    onClick = { selectedTab = 2 },
+                    text = { Text("Filings (${filteredFilings.size})") },
+                    modifier = Modifier.testTag("history_tab_filings")
+                )
+            }
+        }
+
+        val isEmpty = when (selectedTab) {
+            0 -> filteredTx.isEmpty()
+            1 -> filteredVer.isEmpty()
+            else -> filteredFilings.isEmpty()
+        }
+
+        if (isEmpty) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_empty_state),
+                            contentDescription = "No records found",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .height(140.dp)
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                        )
+                        Text("No Records Found", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "Completed wallet fundings, identity slips, bill receipts, and CAC filings appear here.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        } else {
+            when (selectedTab) {
+                0 -> items(filteredTx, key = { it.id }) { tx ->
+                    Card(
+                        onClick = { viewModel.openReceipt(tx) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("history_tx_${tx.id}"),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(tx.serviceName, style = MaterialTheme.typography.titleSmall)
+                                Text(tx.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    text = "${tx.reference} • ${Formatters.formatDateTime(tx.createdAt)}",
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            val isCredit = tx.type == TransactionType.WALLET_FUNDING
+                            Text(
+                                text = (if (isCredit) "+" else "-") + Formatters.formatNaira(tx.amount + tx.fee, true),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (isCredit) EmeraldSuccess else MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                1 -> items(filteredVer, key = { it.id }) { rec ->
+                    Card(
+                        onClick = { viewModel.openVerificationSlip(rec) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("history_ver_${rec.id}"),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(rec.fullName, style = MaterialTheme.typography.titleSmall)
+                                Text(rec.slipFormat, style = MaterialTheme.typography.labelSmall, color = NimcGreen)
+                            }
+                            Text("${rec.serviceTitle} • ${rec.maskedId}", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                text = "Tracking: ${rec.trackingId} • ${Formatters.formatDateTime(rec.createdAt)}",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                else -> items(filteredFilings, key = { it.id }) { app ->
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(app.proposedName1, style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = app.status,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (app.status == "APPROVED") EmeraldSuccess else AmberAccent
+                                )
+                            }
+                            Text("${app.serviceName} • ${Formatters.formatNaira(app.fee)}", style = MaterialTheme.typography.bodySmall)
+                            Text(app.comments, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+        item { Spacer(Modifier.height(12.dp)) }
+    }
+}
+
+@Composable
+fun SecurityScreen(
+    viewModel: SmartLinkViewModel,
+    onOpenLegalCenter: () -> Unit,
+    onSignedOut: () -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val user by viewModel.currentUser.collectAsStateWithLifecycle()
+    val apiKeys by viewModel.apiKeys.collectAsStateWithLifecycle()
+    val isDarkMode by viewModel.isDarkMode.collectAsStateWithLifecycle()
+    val newlyCreatedKey by viewModel.newlyGeneratedApiKey.collectAsStateWithLifecycle()
+    val activeUser = user ?: return
+
+    var phoneInput by remember(activeUser.phoneNumber) { mutableStateOf(activeUser.phoneNumber) }
+    var emailInput by remember(activeUser.email) { mutableStateOf(activeUser.email) }
+    var newPinInput by remember { mutableStateOf("") }
+    var newPasswordInput by remember { mutableStateOf("") }
+    var apiKeyName by remember { mutableStateOf("") }
+    var apiKeyEnv by remember { mutableStateOf("LIVE") }
+    var showSignOutConfirm by remember { mutableStateOf(false) }
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.testTag("security_back_button")
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                }
+                Text("Account & Security Center", style = MaterialTheme.typography.titleLarge)
+            }
+        }
+
+        // Profile Summary
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.Person, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(activeUser.fullName, style = MaterialTheme.typography.titleMedium)
+                        Text(activeUser.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = "Role: ${activeUser.role.name} • Ref: ${activeUser.referralCode}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+        }
+
+        // Theme & PIN Toggle
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Dark Appearance", style = MaterialTheme.typography.titleSmall)
+                            Text("Switch between bright daylight and night mode", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = isDarkMode,
+                            onCheckedChange = { viewModel.toggleDarkMode() },
+                            modifier = Modifier.testTag("security_dark_mode_switch")
+                        )
+                    }
+                    HorizontalDivider()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Require 4-Digit Transaction PIN", style = MaterialTheme.typography.titleSmall)
+                            Text("Prompt for PIN before bill & VTU debits", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = activeUser.pinRequiredForTransactions,
+                            onCheckedChange = { viewModel.updateSecurity(togglePinRequired = it) },
+                            modifier = Modifier.testTag("security_pin_required_switch")
+                        )
+                    }
+                }
+            }
+        }
+
+        // Contact & PIN / Password Update
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Credentials & 4-Digit PIN", style = MaterialTheme.typography.titleMedium)
+                    OutlinedTextField(
+                        value = phoneInput,
+                        onValueChange = { phoneInput = it },
+                        label = { Text("Phone Number") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("security_phone_input")
+                    )
+                    OutlinedTextField(
+                        value = emailInput,
+                        onValueChange = { emailInput = it },
+                        label = { Text("Email Address") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("security_email_input")
+                    )
+                    OutlinedTextField(
+                        value = newPinInput,
+                        onValueChange = { if (it.length <= 4) newPinInput = it },
+                        label = { Text("Set / Change 4-Digit PIN (Optional)") },
+                        placeholder = { Text("e.g. 1234") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("security_pin_input")
+                    )
+                    OutlinedTextField(
+                        value = newPasswordInput,
+                        onValueChange = { newPasswordInput = it },
+                        label = { Text("New Password (Optional)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("security_password_input")
+                    )
+                    Button(
+                        onClick = {
+                            viewModel.updateSecurity(
+                                newPhone = phoneInput.takeIf { it != activeUser.phoneNumber },
+                                newEmail = emailInput.takeIf { it != activeUser.email },
+                                newPassword = newPasswordInput.takeIf { it.isNotBlank() },
+                                newPin = newPinInput.takeIf { it.isNotBlank() }
+                            ).onSuccess {
+                                newPinInput = ""
+                                newPasswordInput = ""
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("security_save_profile_button")
+                    ) {
+                        Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Save Security Updates")
+                    }
+                }
+            }
+        }
+
+        // Developer API Keys
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Default.Key, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Text("Developer API Keys", style = MaterialTheme.typography.titleMedium)
+                    }
+                    OutlinedTextField(
+                        value = apiKeyName,
+                        onValueChange = { apiKeyName = it },
+                        label = { Text("Key Label") },
+                        placeholder = { Text("e.g. POS Terminal App") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("apikey_name_input")
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("LIVE", "SANDBOX").forEach { env ->
+                            FilterChip(
+                                selected = apiKeyEnv == env,
+                                onClick = { apiKeyEnv = env },
+                                label = { Text(env) },
+                                modifier = Modifier.testTag("apikey_env_${env.lowercase()}")
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.createApiKey(apiKeyName, apiKeyEnv)
+                            apiKeyName = ""
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("apikey_generate_button")
+                    ) {
+                        Text("Generate $apiKeyEnv API Key")
+                    }
+
+                    apiKeys.forEach { key ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("${key.name} (${key.environment})", style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        text = key.maskedKey,
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { viewModel.revokeApiKey(key.id) },
+                                    modifier = Modifier.testTag("revoke_apikey_${key.id}")
+                                ) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Revoke Key", tint = CrimsonError)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Legal & Sign Out
+        item {
+            OutlinedButton(
+                onClick = onOpenLegalCenter,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("security_open_legal_button")
+            ) {
+                Icon(Icons.Default.Gavel, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Legal, Privacy & NDPA Compliance Center")
+            }
+            Spacer(Modifier.height(10.dp))
+            Button(
+                onClick = { showSignOutConfirm = true },
+                colors = ButtonDefaults.buttonColors(containerColor = CrimsonError),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("security_sign_out_button")
+            ) {
+                Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Sign Out")
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+
+    if (showSignOutConfirm) {
+        AlertDialog(
+            onDismissRequest = { showSignOutConfirm = false },
+            title = { Text("Sign Out of SmartLink NG?") },
+            text = { Text("Your local wallet ledger and verification slips remain safely saved on this device.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showSignOutConfirm = false
+                        viewModel.signOut()
+                        onSignedOut()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CrimsonError),
+                    modifier = Modifier.testTag("confirm_sign_out_button")
+                ) {
+                    Text("Sign Out")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSignOutConfirm = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    newlyCreatedKey?.let { secret ->
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissGeneratedApiKey() },
+            title = { Text("Copy New API Key") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Store this secret key securely. It is shown in full only once:")
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            text = secret,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        copyToClipboard(context, "SmartLink API Key", secret)
+                        viewModel.postMessage("API Key copied to clipboard.")
+                        viewModel.dismissGeneratedApiKey()
+                    },
+                    modifier = Modifier.testTag("copy_new_apikey_button")
+                ) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Copy & Close")
+                }
+            }
+        )
+    }
+}

@@ -1,0 +1,779 @@
+package com.example.ui.components
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Business
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.CreditCard
+import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Gavel
+import androidx.compose.material.icons.filled.HowToVote
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.example.model.ServiceCategory
+import com.example.model.ServiceItem
+import com.example.model.TransactionStatus
+import com.example.model.VerificationRecord
+import com.example.model.WalletTransaction
+import com.example.ui.theme.AmberAccent
+import com.example.ui.theme.BlueAccent
+import com.example.ui.theme.CrimsonError
+import com.example.ui.theme.EmeraldSuccess
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.NavyDeep
+import com.example.ui.theme.NavyPrimary
+import com.example.ui.theme.NimcGreen
+import com.example.util.Formatters
+
+fun copyToClipboard(context: Context, label: String, text: String) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+}
+
+fun sharePlainText(context: Context, subject: String, text: String) {
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, subject)
+        putExtra(Intent.EXTRA_TEXT, text)
+    }
+    context.startActivity(Intent.createChooser(intent, subject))
+}
+
+fun openWhatsAppDesk(context: Context, topic: String) {
+    val message = Uri.encode("Hello SmartLink NG Desk, I would like assistance with: $topic")
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/2348085490982?text=$message"))
+    context.startActivity(intent)
+}
+
+@Composable
+fun SmartLinkLogoMark(
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(if (compact) 34.dp else 40.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(
+                    Brush.linearGradient(listOf(NavyPrimary, BlueAccent))
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.VerifiedUser,
+                contentDescription = "SmartLink NG Emblem",
+                tint = Color.White,
+                modifier = Modifier.size(if (compact) 20.dp else 24.dp)
+            )
+        }
+        Column {
+            Text(
+                text = "SmartLink NG",
+                style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.Bold
+            )
+            if (!compact) {
+                Text(
+                    text = "CAC RC 9347502 • Verified Portal",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+fun serviceIconFor(service: ServiceItem): Pair<ImageVector, Color> {
+    return when {
+        service.id.contains("nin") || service.id == "id_slip_gen" -> Icons.Default.Fingerprint to NimcGreen
+        service.id == "id_ipe_clearance" -> Icons.Default.Security to NavyPrimary
+        service.id.contains("bvn") -> Icons.Default.CreditCard to BlueAccent
+        service.id == "id_bank_account_verification" -> Icons.Default.AccountBalance to EmeraldSuccess
+        service.id == "vtu_data" -> Icons.Default.Wifi to Color(0xFF0284C7)
+        service.id == "vtu_electricity" -> Icons.Default.Bolt to AmberAccent
+        service.id == "vtu_cable" -> Icons.Default.Tv to Color(0xFF7C3AED)
+        service.id == "vtu_internet" -> Icons.Default.Language to Color(0xFF0891B2)
+        service.id == "vtu_betting" -> Icons.Default.SportsEsports to CrimsonError
+        service.category == ServiceCategory.EDUCATION -> Icons.Default.School to Color(0xFF2563EB)
+        service.id == "id_tin_verification" -> Icons.AutoMirrored.Filled.ReceiptLong to Color(0xFF0D9488)
+        service.category == ServiceCategory.CAC -> Icons.Default.Business to NavyPrimary
+        service.id == "gov_passport" -> Icons.Default.Public to NimcGreen
+        service.id == "cred_driver_license" -> Icons.Default.DirectionsCar to AmberAccent
+        service.id == "cred_voter_card" -> Icons.Default.HowToVote to Color(0xFF15803D)
+        service.category == ServiceCategory.ICT -> Icons.Default.Code to Color(0xFF4F46E5)
+        else -> Icons.Default.Badge to NavyPrimary
+    }
+}
+
+@Composable
+fun ServiceIconBox(
+    service: ServiceItem,
+    size: Dp = 44.dp
+) {
+    val (icon, tint) = serviceIconFor(service)
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(RoundedCornerShape(12.dp))
+            .background(tint.copy(alpha = 0.13f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = service.name,
+            tint = tint,
+            modifier = Modifier.size(size * 0.55f)
+        )
+    }
+}
+
+@Composable
+fun QrCodeCard(
+    payload: String,
+    size: Dp = 156.dp,
+    caption: String? = null
+) {
+    val bitmap = remember(payload) {
+        Formatters.generateQrBitmap(payload, 360)?.asImageBitmap()
+    }
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Surface(
+            color = Color.White,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
+            Box(modifier = Modifier.padding(10.dp), contentAlignment = Alignment.Center) {
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = "Scannable Verification QR Code",
+                        modifier = Modifier.size(size)
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.QrCode2,
+                        contentDescription = "QR Placeholder",
+                        tint = NavyPrimary,
+                        modifier = Modifier.size(size)
+                    )
+                }
+            }
+        }
+        if (!caption.isNullOrBlank()) {
+            Text(
+                text = caption,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+fun ServiceCatalogCard(
+    service: ServiceItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        onClick = onClick,
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("service_card_${service.id}"),
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ServiceIconBox(service = service)
+                val badgeLabel = service.badge ?: if (service.isWhatsAppDesk) "Desk" else service.processingTime
+                Surface(
+                    color = if (service.isWhatsAppDesk) EmeraldSuccess.copy(alpha = 0.14f)
+                    else MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(50)
+                ) {
+                    Text(
+                        text = badgeLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (service.isWhatsAppDesk) NimcGreen else MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = service.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = service.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val priceText = service.priceLabel ?: service.price?.let { Formatters.formatNaira(it) } ?: "Custom"
+                Text(
+                    text = priceText,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "${service.actionLabel} →",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = EmeraldSuccess,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun TransactionReceiptDialog(
+    transaction: WalletTransaction,
+    onDismiss: () -> Unit,
+    onCopied: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val qrPayload = remember(transaction.id) {
+        "SMARTLINK_RECEIPT|REF=${transaction.reference}|SVC=${transaction.serviceName}|AMT=${transaction.amount}|STATUS=${transaction.status}"
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 24.dp),
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SmartLinkLogoMark(compact = true)
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("close_receipt_button")
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "Close Receipt")
+                    }
+                }
+
+                Surface(
+                    color = when (transaction.status) {
+                        TransactionStatus.SUCCESS -> EmeraldSuccess.copy(alpha = 0.12f)
+                        TransactionStatus.PENDING -> AmberAccent.copy(alpha = 0.12f)
+                        else -> CrimsonError.copy(alpha = 0.12f)
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = "Receipt Status",
+                            tint = EmeraldSuccess,
+                            modifier = Modifier.size(34.dp)
+                        )
+                        Text(
+                            text = transaction.serviceName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = Formatters.formatNaira(transaction.amount + transaction.fee, true),
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "${transaction.status.name} • ${Formatters.formatDateTime(transaction.createdAt)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                if (transaction.tokenOrPin.isNotBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "ISSUED TOKEN / PIN / TRACKING",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Text(
+                                    text = transaction.tokenOrPin,
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    copyToClipboard(context, "Token", transaction.tokenOrPin)
+                                    onCopied("Token / PIN copied to clipboard.")
+                                },
+                                modifier = Modifier.testTag("copy_receipt_token_button")
+                            ) {
+                                Icon(Icons.Default.ContentCopy, contentDescription = "Copy Token")
+                            }
+                        }
+                    }
+                }
+
+                ReceiptDetailRow("Reference", transaction.reference, mono = true)
+                ReceiptDetailRow("Description", transaction.description)
+                if (transaction.recipientDetails.isNotBlank()) {
+                    ReceiptDetailRow("Recipient / ID", transaction.recipientDetails)
+                }
+                ReceiptDetailRow("Service Amount", Formatters.formatNaira(transaction.amount, true))
+                if (transaction.fee > 0.0) {
+                    ReceiptDetailRow("Processing Fee", Formatters.formatNaira(transaction.fee, true))
+                }
+                ReceiptDetailRow("Balance Before", Formatters.formatNaira(transaction.balanceBefore, true))
+                ReceiptDetailRow("Balance After", Formatters.formatNaira(transaction.balanceAfter, true))
+
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    QrCodeCard(
+                        payload = qrPayload,
+                        size = 132.dp,
+                        caption = "Scan to verify SmartLink NG receipt"
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            copyToClipboard(context, "Reference", transaction.reference)
+                            onCopied("Reference ${transaction.reference} copied.")
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("copy_receipt_ref_button")
+                    ) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Copy Ref")
+                    }
+                    Button(
+                        onClick = {
+                            val summary = buildString {
+                                appendLine("SmartLink NG Official Receipt")
+                                appendLine("Service: ${transaction.serviceName}")
+                                appendLine("Amount: ${Formatters.formatNaira(transaction.amount + transaction.fee, true)}")
+                                appendLine("Ref: ${transaction.reference}")
+                                if (transaction.tokenOrPin.isNotBlank()) appendLine("Token/PIN: ${transaction.tokenOrPin}")
+                                appendLine("Date: ${Formatters.formatDateTime(transaction.createdAt)}")
+                            }
+                            sharePlainText(context, "SmartLink Receipt - ${transaction.reference}", summary)
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("share_receipt_button")
+                    ) {
+                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Share")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReceiptDetailRow(label: String, value: String, mono: Boolean = false) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(0.42f)
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            fontFamily = if (mono) JetBrainsMonoFontFamily else null,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(0.58f)
+        )
+    }
+}
+
+@Composable
+fun VerificationSlipDialog(
+    record: VerificationRecord,
+    onDismiss: () -> Unit,
+    onCopied: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val isGreenSlip = record.slipFormat.contains("GREEN", ignoreCase = true)
+    val isCardSlip = record.slipFormat.contains("CARD", ignoreCase = true) || record.slipFormat.contains("WHITE", ignoreCase = true)
+    val headerBg = when {
+        isGreenSlip -> NimcGreen
+        isCardSlip -> NavyPrimary
+        else -> NavyDeep
+    }
+    val qrPayload = remember(record.id) {
+        "SMARTLINK_VERIFICATION|REF=${record.reference}|TRK=${record.trackingId}|TYPE=${record.serviceType.name}|NAME=${record.fullName}|ID=${record.maskedId}"
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 20.dp),
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Official Verification Slip",
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("close_slip_dialog")
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "Close Slip Preview")
+                    }
+                }
+
+                // Authentic Identity Slip / CR80 Card Render
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.5.dp, headerBg),
+                    color = if (isGreenSlip) Color(0xFFF0FDF4) else Color(0xFFF8FAFC),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(headerBg)
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(
+                                        text = "FEDERAL REPUBLIC OF NIGERIA",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.85f)
+                                    )
+                                    Text(
+                                        text = record.serviceTitle.uppercase(),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Surface(
+                                    color = Color.White.copy(alpha = 0.2f),
+                                    shape = RoundedCornerShape(50)
+                                ) {
+                                    Text(
+                                        text = record.slipFormat,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(64.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(headerBg.copy(alpha = 0.12f))
+                                        .border(1.dp, headerBg.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Badge,
+                                        contentDescription = "Verified Profile Photo Badge",
+                                        tint = headerBg,
+                                        modifier = Modifier.size(34.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = record.fullName,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = NavyDeep,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "ID: ${record.verifiedId}",
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = headerBg
+                                    )
+                                    Text(
+                                        text = "Tracking: ${record.trackingId}",
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 11.sp,
+                                        color = Color(0xFF475569)
+                                    )
+                                }
+                            }
+
+                            HorizontalDivider(color = headerBg.copy(alpha = 0.2f))
+
+                            SlipField("Gender", record.gender)
+                            SlipField("Date of Birth / Reg", record.dateOfBirth)
+                            SlipField("Phone", record.phoneNumber)
+                            SlipField("State / LGA", "${record.stateOfOrigin} / ${record.lga}")
+                            SlipField("Address", record.address)
+
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                QrCodeCard(
+                                    payload = qrPayload,
+                                    size = 118.dp,
+                                    caption = "Ref: ${record.reference}"
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // TODO: Export print-ready A4/CR80 PDF via Android PdfDocument when download directory export is needed
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            copyToClipboard(context, "Tracking ID", record.trackingId)
+                            onCopied("Tracking ID ${record.trackingId} copied.")
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("copy_slip_tracking_button")
+                    ) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Copy ID")
+                    }
+                    Button(
+                        onClick = {
+                            val summary = buildString {
+                                appendLine("SmartLink NG Verification Slip")
+                                appendLine("Service: ${record.serviceTitle}")
+                                appendLine("Name: ${record.fullName}")
+                                appendLine("Verified ID: ${record.verifiedId}")
+                                appendLine("Tracking ID: ${record.trackingId}")
+                                appendLine("Reference: ${record.reference}")
+                                appendLine("State/LGA: ${record.stateOfOrigin} / ${record.lga}")
+                            }
+                            sharePlainText(context, "SmartLink Slip - ${record.trackingId}", summary)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = headerBg),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("share_slip_button")
+                    ) {
+                        Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Share / Print")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SlipField(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = Color(0xFF475569),
+            modifier = Modifier.weight(0.38f)
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            color = NavyDeep,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(0.62f)
+        )
+    }
+}
