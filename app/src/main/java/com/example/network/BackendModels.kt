@@ -87,7 +87,59 @@ data class ExpressLoginRequest(
 data class ExpressRegisterRequest(
     val fullName: String,
     val email: String,
-    val phone: String,
+    val phoneNumber: String,
+    val phone: String = phoneNumber,
+    val password: String,
+    val referralCode: String = ""
+)
+
+@Serializable
+data class EmailOnlyRequest(
+    val email: String
+)
+
+@Serializable
+data class PhoneOnlyRequest(
+    val phoneNumber: String,
+    val phone: String = phoneNumber
+)
+
+@Serializable
+data class ForgotPasswordRequest(
+    val email: String,
+    val clientOrigin: String = "https://smartlinkng.com.ng"
+)
+
+@Serializable
+data class ResetPasswordOtpRequest(
+    val token: String,
+    val code: String,
+    val rawCode: String,
+    val password: String,
+    val newPassword: String,
+    val email: String
+)
+
+@Serializable
+data class SyncSupabaseUserRequest(
+    val id: String,
+    val uid: String,
+    val email: String,
+    val fullName: String = "",
+    val phoneNumber: String = "",
+    val referralCode: String = "",
+    val isVerified: Boolean = true
+)
+
+@Serializable
+data class SupabaseVerifyOtpRequest(
+    val type: String = "recovery",
+    val email: String,
+    val token: String
+)
+
+@Serializable
+data class SupabaseUpdateUserRequest(
     val password: String
 )
 

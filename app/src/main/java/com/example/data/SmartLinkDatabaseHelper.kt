@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import com.example.model.ActivityEvent
 import com.example.model.CacFilingApplication
 import com.example.model.DeveloperApiKey
 import com.example.model.TransactionStatus
@@ -22,7 +23,7 @@ class SmartLinkDatabaseHelper(context: Context) : SQLiteOpenHelper(
 ) {
     companion object {
         private const val DATABASE_NAME = "smartlink_ng.db"
-        private const val DATABASE_VERSION = 1
+        private const val DATABASE_VERSION = 2
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -138,16 +139,40 @@ class SmartLinkDatabaseHelper(context: Context) : SQLiteOpenHelper(
             )
             """.trimIndent()
         )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS activity_events (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                category TEXT NOT NULL,
+                title TEXT NOT NULL,
+                description TEXT NOT NULL,
+                status TEXT NOT NULL,
+                reference TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        db.execSQL("DROP TABLE IF EXISTS users")
-        db.execSQL("DROP TABLE IF EXISTS transactions")
-        db.execSQL("DROP TABLE IF EXISTS verifications")
-        db.execSQL("DROP TABLE IF EXISTS cac_applications")
-        db.execSQL("DROP TABLE IF EXISTS api_keys")
-        db.execSQL("DROP TABLE IF EXISTS app_prefs")
-        onCreate(db)
+        if (oldVersion < 2) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS activity_events (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    reference TEXT NOT NULL,
+                    created_at INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+        }
     }
 
     fun getPref(key: String): String? {
@@ -244,6 +269,71 @@ class SmartLinkDatabaseHelper(context: Context) : SQLiteOpenHelper(
         val list = mutableListOf<UserProfile>()
         readableDatabase.rawQuery("SELECT * FROM users ORDER BY created_at DESC", null).use { c ->
             while (c.moveToNext()) list.add(cursorToUser(c))
+        }
+        return list
+    }
+
+    fun deleteDemoAccounts(): List<String> {
+        val demoUids = mutableListOf("USR-DEMO-001", "ADM-SUPER-001")
+        readableDatabase.rawQuery(
+            "SELECT uid FROM users WHERE lower(email) IN ('user@smartlinkng.com.ng', 'admin@smartlinkng.com.ng')",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val uid = c.getString(0)
+                if (uid !in demoUids) demoUids.add(uid)
+            }
+        }
+        demoUids.forEach { uid ->
+            writableDatabase.delete("transactions", "user_id = ?", arrayOf(uid))
+            writableDatabase.delete("verifications", "user_id = ?", arrayOf(uid))
+            writableDatabase.delete("cac_applications", "user_id = ?", arrayOf(uid))
+            writableDatabase.delete("api_keys", "user_id = ?", arrayOf(uid))
+            writableDatabase.delete("activity_events", "user_id = ?", arrayOf(uid))
+            writableDatabase.delete("users", "uid = ?", arrayOf(uid))
+        }
+        writableDatabase.delete(
+            "users",
+            "lower(email) IN ('user@smartlinkng.com.ng', 'admin@smartlinkng.com.ng')",
+            null
+        )
+        return demoUids
+    }
+
+    fun insertActivityEvent(event: ActivityEvent) {
+        val cv = ContentValues().apply {
+            put("id", event.id)
+            put("user_id", event.userId)
+            put("category", event.category)
+            put("title", event.title)
+            put("description", event.description)
+            put("status", event.status)
+            put("reference", event.reference)
+            put("created_at", event.createdAt)
+        }
+        writableDatabase.insertWithOnConflict("activity_events", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun getActivityEventsForUser(userId: String): List<ActivityEvent> {
+        val list = mutableListOf<ActivityEvent>()
+        readableDatabase.rawQuery(
+            "SELECT * FROM activity_events WHERE user_id = ? ORDER BY created_at DESC",
+            arrayOf(userId)
+        ).use { c ->
+            while (c.moveToNext()) {
+                list.add(
+                    ActivityEvent(
+                        id = c.getString(c.getColumnIndexOrThrow("id")),
+                        userId = c.getString(c.getColumnIndexOrThrow("user_id")),
+                        category = c.getString(c.getColumnIndexOrThrow("category")),
+                        title = c.getString(c.getColumnIndexOrThrow("title")),
+                        description = c.getString(c.getColumnIndexOrThrow("description")),
+                        status = c.getString(c.getColumnIndexOrThrow("status")),
+                        reference = c.getString(c.getColumnIndexOrThrow("reference")),
+                        createdAt = c.getLong(c.getColumnIndexOrThrow("created_at"))
+                    )
+                )
+            }
         }
         return list
     }

@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.CatalogData
 import com.example.data.SmartLinkRepository
+import com.example.model.ActivityEvent
 import com.example.model.BillCategoryType
 import com.example.model.BillPlan
 import com.example.model.BillProvider
@@ -32,6 +33,7 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
     val verifications: StateFlow<List<VerificationRecord>> = repository.verifications
     val cacApplications: StateFlow<List<CacFilingApplication>> = repository.cacApplications
     val apiKeys: StateFlow<List<DeveloperApiKey>> = repository.apiKeys
+    val activityEvents: StateFlow<List<ActivityEvent>> = repository.activityEvents
     val isDarkMode: StateFlow<Boolean> = repository.isDarkMode
     val cloudSyncState: StateFlow<CloudSyncState> = repository.cloudSyncState
 
@@ -101,9 +103,9 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
             val res = repository.syncCloudData()
             res.onSuccess { state ->
                 _statusMessage.value = if (state.isLiveSession) {
-                    "Synced live ledger & ${state.providerStatuses.size} gateway statuses from ${state.backendHost}."
+                    "Synced live ledger & ${state.providerStatuses.size} gateway statuses."
                 } else {
-                    "Synced ${state.providerStatuses.size} gateway statuses (${state.backendHost})."
+                    "Synced ${state.providerStatuses.size} gateway statuses."
                 }
             }.onFailure { err ->
                 _statusMessage.value = "Local cache refreshed; cloud sync note: ${err.message}"
@@ -146,14 +148,33 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    suspend fun resetPassword(email: String, newPassword: String): Result<Unit> {
+    suspend fun requestPasswordResetOtp(email: String): Result<String> {
         _isBusy.value = true
         return try {
-            val result = repository.resetPassword(email, newPassword)
-            result.onSuccess {
-                _statusMessage.value = "Password recovery request processed."
-            }.onFailure {
-                _statusMessage.value = it.message
+            val result = repository.requestPasswordResetOtp(email)
+            result.onSuccess { msg ->
+                _statusMessage.value = msg
+            }.onFailure { err ->
+                _statusMessage.value = err.message
+            }
+            result
+        } finally {
+            _isBusy.value = false
+        }
+    }
+
+    suspend fun verifyOtpAndResetPassword(
+        email: String,
+        otpCode: String,
+        newPassword: String
+    ): Result<String> {
+        _isBusy.value = true
+        return try {
+            val result = repository.verifyOtpAndResetPassword(email, otpCode, newPassword)
+            result.onSuccess { msg ->
+                _statusMessage.value = msg
+            }.onFailure { err ->
+                _statusMessage.value = err.message
             }
             result
         } finally {

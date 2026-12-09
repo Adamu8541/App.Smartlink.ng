@@ -5,6 +5,8 @@ import com.example.BuildConfig
 object SecretsConfig {
 
     private const val DEFAULT_BACKEND_URL = "https://smartlinkng.com.ng/"
+    private const val DEFAULT_SUPABASE_URL = "https://jfvleuwdipugzbjzslct.supabase.co/"
+    private const val DEFAULT_SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImpmdmxldXdkaXB1Z3pianpzbGN0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODkwNjk1ODUsImV4cCI6MjEwNDY0NTU4NX0.yUp92Wf9syzhSjqdpz-3oF-fraGqxuhj-b7c7HSH4DM"
 
     val apiBaseUrl: String
         get() = normalizeBaseUrl(BuildConfig.SMARTLINK_API_BASE_URL) ?: DEFAULT_BACKEND_URL
@@ -16,7 +18,7 @@ object SecretsConfig {
         get() {
             val raw = BuildConfig.SUPABASE_URL.trim()
             if (raw.isEmpty() || raw.contains("your-project", ignoreCase = true) || raw.contains("YOUR_")) {
-                return null
+                return DEFAULT_SUPABASE_URL
             }
             return normalizeBaseUrl(raw)
         }
@@ -25,7 +27,7 @@ object SecretsConfig {
         get() {
             val raw = BuildConfig.SUPABASE_ANON_KEY.trim()
             if (raw.isEmpty() || raw.startsWith("YOUR_", ignoreCase = true)) {
-                return null
+                return DEFAULT_SUPABASE_ANON_KEY
             }
             return raw
         }

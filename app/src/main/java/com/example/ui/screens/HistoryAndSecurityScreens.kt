@@ -42,10 +42,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -73,6 +73,7 @@ import com.example.ui.SmartLinkViewModel
 import com.example.ui.components.WalletBalancePill
 import com.example.ui.components.copyToClipboard
 import com.example.ui.theme.AmberAccent
+import com.example.ui.theme.BlueAccent
 import com.example.ui.theme.CrimsonError
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -90,6 +91,7 @@ fun HistoryScreen(
     val transactions by viewModel.transactions.collectAsStateWithLifecycle()
     val verifications by viewModel.verifications.collectAsStateWithLifecycle()
     val filings by viewModel.cacApplications.collectAsStateWithLifecycle()
+    val activityEvents by viewModel.activityEvents.collectAsStateWithLifecycle()
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
@@ -112,6 +114,16 @@ fun HistoryScreen(
     val filteredFilings = remember(filings, q) {
         filings.filter {
             q.isEmpty() || it.proposedName1.lowercase().contains(q) || it.serviceName.lowercase().contains(q) || it.id.lowercase().contains(q)
+        }
+    }
+    val filteredEvents = remember(activityEvents, q) {
+        activityEvents.filter {
+            q.isEmpty() ||
+                it.title.lowercase().contains(q) ||
+                it.description.lowercase().contains(q) ||
+                it.category.lowercase().contains(q) ||
+                it.reference.lowercase().contains(q) ||
+                it.status.lowercase().contains(q)
         }
     }
 
@@ -152,7 +164,7 @@ fun HistoryScreen(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("Search reference, name, tracking ID...") },
+                placeholder = { Text("Search reference, name, tracking ID, event...") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 singleLine = true,
                 modifier = Modifier
@@ -160,8 +172,9 @@ fun HistoryScreen(
                     .testTag("history_search_input")
             )
             Spacer(Modifier.height(10.dp))
-            TabRow(
+            ScrollableTabRow(
                 selectedTabIndex = selectedTab,
+                edgePadding = 8.dp,
                 containerColor = MaterialTheme.colorScheme.surface,
                 modifier = Modifier.clip(RoundedCornerShape(14.dp))
             ) {
@@ -183,13 +196,20 @@ fun HistoryScreen(
                     text = { Text("Filings (${filteredFilings.size})", maxLines = 1, softWrap = false) },
                     modifier = Modifier.testTag("history_tab_filings")
                 )
+                Tab(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
+                    text = { Text("Events (${filteredEvents.size})", maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("history_tab_events")
+                )
             }
         }
 
         val isEmpty = when (selectedTab) {
             0 -> filteredTx.isEmpty()
             1 -> filteredVer.isEmpty()
-            else -> filteredFilings.isEmpty()
+            2 -> filteredFilings.isEmpty()
+            else -> filteredEvents.isEmpty()
         }
 
         if (isEmpty) {
@@ -217,7 +237,7 @@ fun HistoryScreen(
                         )
                         Text("No Records Found", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = "Completed wallet fundings, identity slips, bill receipts, and CAC filings appear here.",
+                            text = "Completed wallet fundings, identity slips, bill receipts, CAC filings, and security events appear here.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -295,7 +315,7 @@ fun HistoryScreen(
                     }
                 }
 
-                else -> items(filteredFilings, key = { it.id }) { app ->
+                2 -> items(filteredFilings, key = { it.id }) { app ->
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
@@ -319,6 +339,78 @@ fun HistoryScreen(
                             }
                             Text("${app.serviceName} • ${Formatters.formatNaira(app.fee)}", style = MaterialTheme.typography.bodySmall)
                             Text(app.comments, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+
+                else -> items(filteredEvents, key = { it.id }) { evt ->
+                    val catColor = when (evt.category.uppercase()) {
+                        "LOGIN" -> BlueAccent
+                        "WALLET" -> EmeraldSuccess
+                        "ALERT" -> AmberAccent
+                        else -> MaterialTheme.colorScheme.primary
+                    }
+                    val statusColor = when {
+                        evt.status.contains("FAIL", ignoreCase = true) || evt.status.contains("ERR", ignoreCase = true) -> CrimsonError
+                        evt.status.contains("PEND", ignoreCase = true) -> AmberAccent
+                        else -> EmeraldSuccess
+                    }
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("history_event_${evt.id}")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    color = catColor.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text(
+                                        text = evt.category,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = catColor,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                                Text(
+                                    text = evt.status,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = statusColor
+                                )
+                            }
+                            Text(evt.title, style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = evt.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = buildString {
+                                    if (evt.reference.isNotBlank()) {
+                                        append("Ref: ")
+                                        append(evt.reference)
+                                        append(" • ")
+                                    }
+                                    append(Formatters.formatDateTime(evt.createdAt))
+                                },
+                                fontFamily = JetBrainsMonoFontFamily,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }

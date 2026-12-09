@@ -15,6 +15,7 @@ import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.Header
 import retrofit2.http.POST
+import retrofit2.http.PUT
 import retrofit2.http.Path
 import retrofit2.http.Query
 import retrofit2.http.Streaming
@@ -43,6 +44,19 @@ interface SupabaseAuthApi {
     suspend fun recoverPassword(
         @Header("apikey") apiKey: String,
         @Body body: SupabaseRecoverRequest
+    ): Response<JsonObject>
+
+    @POST("auth/v1/verify")
+    suspend fun verifyOtp(
+        @Header("apikey") apiKey: String,
+        @Body body: SupabaseVerifyOtpRequest
+    ): Response<SupabaseAuthResponse>
+
+    @PUT("auth/v1/user")
+    suspend fun updateUser(
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") bearer: String,
+        @Body body: SupabaseUpdateUserRequest
     ): Response<JsonObject>
 
     @GET("auth/v1/user")
@@ -85,6 +99,15 @@ interface SupabaseAuthApi {
         @Query("order") order: String = "created_at.desc"
     ): Response<JsonArray>
 
+    @GET("rest/v1/wallet_ledger")
+    suspend fun getSupabaseWalletLedger(
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") bearer: String,
+        @Query("user_id") userIdFilter: String,
+        @Query("select") select: String = "*",
+        @Query("order") order: String = "created_at.desc"
+    ): Response<JsonArray>
+
     @GET("rest/v1/verifications")
     suspend fun getSupabaseVerifications(
         @Header("apikey") apiKey: String,
@@ -94,8 +117,35 @@ interface SupabaseAuthApi {
         @Query("order") order: String = "created_at.desc"
     ): Response<JsonArray>
 
+    @GET("rest/v1/verification_records")
+    suspend fun getSupabaseVerificationRecords(
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") bearer: String,
+        @Query("user_id") userIdFilter: String,
+        @Query("select") select: String = "*",
+        @Query("order") order: String = "created_at.desc"
+    ): Response<JsonArray>
+
+    @GET("rest/v1/cac_applications")
+    suspend fun getSupabaseCacApplications(
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") bearer: String,
+        @Query("user_id") userIdFilter: String,
+        @Query("select") select: String = "*",
+        @Query("order") order: String = "created_at.desc"
+    ): Response<JsonArray>
+
     @GET("rest/v1/manual_services")
     suspend fun getSupabaseManualServices(
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") bearer: String,
+        @Query("user_id") userIdFilter: String,
+        @Query("select") select: String = "*",
+        @Query("order") order: String = "created_at.desc"
+    ): Response<JsonArray>
+
+    @GET("rest/v1/activity_logs")
+    suspend fun getSupabaseActivityLogs(
         @Header("apikey") apiKey: String,
         @Header("Authorization") bearer: String,
         @Query("user_id") userIdFilter: String,
@@ -119,58 +169,129 @@ interface SmartLinkBackendApi {
     @GET("api/v1/bills/cable/plans")
     suspend fun getCablePlans(@Query("provider") provider: String = "ALL"): Response<JsonObject>
 
-    // Express session auth fallback endpoints
+    // Express / Turso auth & OTP password recovery endpoints
     @POST("api/auth/login")
     suspend fun loginExpress(@Body body: ExpressLoginRequest): Response<JsonObject>
 
     @POST("api/auth/register")
     suspend fun registerExpress(@Body body: ExpressRegisterRequest): Response<JsonObject>
 
+    @POST("api/auth/check-email-exists")
+    suspend fun checkEmailExists(@Body body: EmailOnlyRequest): Response<JsonObject>
+
+    @POST("api/auth/check-phone-exists")
+    suspend fun checkPhoneExists(@Body body: PhoneOnlyRequest): Response<JsonObject>
+
+    @POST("api/auth/forgot-password")
+    suspend fun forgotPassword(@Body body: ForgotPasswordRequest): Response<JsonObject>
+
+    @POST("api/auth/reset-password")
+    suspend fun resetPasswordWithOtp(@Body body: ResetPasswordOtpRequest): Response<JsonObject>
+
+    @POST("api/auth/sync-supabase-user")
+    suspend fun syncSupabaseUser(
+        @Header("Authorization") bearer: String?,
+        @Body body: SyncSupabaseUserRequest
+    ): Response<JsonObject>
+
+    @POST("api/auth/verify-account-now")
+    suspend fun verifyAccountNow(@Body body: EmailOnlyRequest): Response<JsonObject>
+
+    @GET("api/auth/profile")
+    suspend fun getAuthProfileByUid(
+        @Header("Authorization") bearer: String?,
+        @Header("x-user-id") userIdHeader: String?,
+        @Query("uid") uid: String
+    ): Response<JsonObject>
+
     @GET("api/auth/me")
     suspend fun getAuthProfile(@Header("Authorization") bearer: String): Response<JsonObject>
 
-    // Wallet & transactions
+    // Wallet, History & Events (Turso Express routes)
+    @GET("api/wallet/balance/{userId}")
+    suspend fun getWalletBalanceByUid(
+        @Header("Authorization") bearer: String?,
+        @Header("x-user-id") userIdHeader: String,
+        @Path("userId") userId: String
+    ): Response<JsonObject>
+
     @GET("api/v1/wallet/balance")
     suspend fun getWalletBalance(@Header("Authorization") bearer: String): Response<JsonObject>
 
-    @GET("api/wallets/balance")
-    suspend fun getWalletsBalance(@Header("Authorization") bearer: String): Response<JsonObject>
-
-    @GET("api/wallets/me")
-    suspend fun getWalletsMe(@Header("Authorization") bearer: String): Response<JsonObject>
-
-    @GET("api/wallets")
-    suspend fun getWalletsRoot(@Header("Authorization") bearer: String): Response<JsonObject>
-
-    @GET("api/wallet/balance")
-    suspend fun getWalletBalanceAlt(@Header("Authorization") bearer: String): Response<JsonObject>
-
-    @GET("api/wallet")
-    suspend fun getWalletRoot(@Header("Authorization") bearer: String): Response<JsonObject>
+    @GET("api/wallet/virtual-account/{userId}")
+    suspend fun getVirtualAccountByUid(
+        @Header("Authorization") bearer: String?,
+        @Header("x-user-id") userIdHeader: String,
+        @Path("userId") userId: String
+    ): Response<JsonObject>
 
     @POST("api/v1/wallet/virtual-account")
     suspend fun getOrCreateVirtualAccount(@Header("Authorization") bearer: String): Response<JsonObject>
 
-    @GET("api/transactions")
-    suspend fun getTransactions(@Header("Authorization") bearer: String): Response<JsonObject>
+    @GET("api/user-history/{userId}")
+    suspend fun getUserHistory(
+        @Header("Authorization") bearer: String?,
+        @Header("x-user-id") userIdHeader: String,
+        @Path("userId") userId: String
+    ): Response<JsonObject>
 
-    @GET("api/v1/transactions")
-    suspend fun getTransactionsV1(@Header("Authorization") bearer: String): Response<JsonObject>
+    @GET("api/wallet/history/{userId}")
+    suspend fun getWalletHistoryByUid(
+        @Header("Authorization") bearer: String?,
+        @Header("x-user-id") userIdHeader: String,
+        @Path("userId") userId: String
+    ): Response<JsonObject>
 
-    @GET("api/wallet/transactions")
-    suspend fun getWalletTransactions(@Header("Authorization") bearer: String): Response<JsonObject>
+    @GET("api/transaction/history")
+    suspend fun getTransactionHistoryByUserId(
+        @Header("Authorization") bearer: String?,
+        @Header("x-user-id") userIdHeader: String,
+        @Query("userId") userId: String
+    ): Response<JsonObject>
 
-    @GET("api/wallets/transactions")
-    suspend fun getWalletsTransactions(@Header("Authorization") bearer: String): Response<JsonObject>
+    @GET("api/wallet/funding-history")
+    suspend fun getFundingHistoryByUserId(
+        @Header("Authorization") bearer: String?,
+        @Header("x-user-id") userIdHeader: String,
+        @Query("userId") userId: String
+    ): Response<JsonObject>
 
-    @GET("api/verifications")
-    suspend fun getVerifications(@Header("Authorization") bearer: String): Response<JsonObject>
+    @GET("api/bills/history")
+    suspend fun getBillsHistoryByUserId(
+        @Header("Authorization") bearer: String?,
+        @Header("x-user-id") userIdHeader: String,
+        @Query("userId") userId: String
+    ): Response<JsonObject>
 
-    @GET("api/v1/verifications")
-    suspend fun getVerificationsV1(@Header("Authorization") bearer: String): Response<JsonObject>
+    @GET("api/verify/history/{userId}")
+    suspend fun getVerifyHistoryByUid(
+        @Header("Authorization") bearer: String?,
+        @Header("x-user-id") userIdHeader: String,
+        @Path("userId") userId: String
+    ): Response<JsonObject>
 
-    @GET("api/manual-services")
-    suspend fun getManualServices(@Header("Authorization") bearer: String): Response<JsonObject>
+    @GET("api/verification/slips")
+    suspend fun getVerificationSlipsByUserId(
+        @Header("Authorization") bearer: String?,
+        @Header("x-user-id") userIdHeader: String,
+        @Query("userId") userId: String
+    ): Response<JsonObject>
+
+    @GET("api/activity-logs")
+    suspend fun getActivityLogsByUserId(
+        @Header("Authorization") bearer: String?,
+        @Header("x-user-id") userIdHeader: String,
+        @Query("userId") userId: String,
+        @Query("pageSize") pageSize: Int = 50
+    ): Response<JsonObject>
+
+    @GET("api/notifications")
+    suspend fun getNotificationsByUserId(
+        @Header("Authorization") bearer: String?,
+        @Header("x-user-id") userIdHeader: String,
+        @Query("userId") userId: String,
+        @Query("pageSize") pageSize: Int = 50
+    ): Response<JsonObject>
 
     @GET("api/v1/transactions/{reference}")
     suspend fun getTransactionByReference(

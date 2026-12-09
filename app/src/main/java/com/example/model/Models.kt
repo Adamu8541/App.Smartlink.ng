@@ -266,3 +266,15 @@ data class LegalDocument(
     val highlights: List<String>,
     val sections: List<LegalSection>
 )
+
+@Serializable
+data class ActivityEvent(
+    val id: String,
+    val userId: String,
+    val category: String,
+    val title: String,
+    val description: String,
+    val status: String = "SUCCESS",
+    val reference: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+)

@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import com.example.model.ActivityEvent
 import com.example.model.BillCategoryType
 import com.example.model.BillPlan
 import com.example.model.BillProvider
@@ -26,8 +27,10 @@ import com.example.network.CreateApiKeyRequest
 import com.example.network.DataPurchaseApiRequest
 import com.example.network.ElectricityPayApiRequest
 import com.example.network.ElectricityVerifyApiRequest
+import com.example.network.EmailOnlyRequest
 import com.example.network.ExpressLoginRequest
 import com.example.network.ExpressRegisterRequest
+import com.example.network.ForgotPasswordRequest
 import com.example.network.JsonExtract.bool
 import com.example.network.JsonExtract.dbl
 import com.example.network.JsonExtract.deepDbl
@@ -36,12 +39,16 @@ import com.example.network.JsonExtract.str
 import com.example.network.ManualServiceApiRequest
 import com.example.network.NetworkModule
 import com.example.network.NinVerifyApiRequest
+import com.example.network.PhoneOnlyRequest
 import com.example.network.ProviderHealthInfo
+import com.example.network.ResetPasswordOtpRequest
 import com.example.network.SecretsConfig
 import com.example.network.SupabaseRecoverRequest
 import com.example.network.SupabaseRefreshRequest
 import com.example.network.SupabaseSignInRequest
-import com.example.network.SupabaseSignUpRequest
+import com.example.network.SupabaseUpdateUserRequest
+import com.example.network.SupabaseVerifyOtpRequest
+import com.example.network.SyncSupabaseUserRequest
 import com.example.network.TinVerifyApiRequest
 import com.example.network.VninVerifyApiRequest
 import com.example.util.Formatters
@@ -84,6 +91,9 @@ class SmartLinkRepository(context: Context) {
     private val _apiKeys = MutableStateFlow<List<DeveloperApiKey>>(emptyList())
     val apiKeys: StateFlow<List<DeveloperApiKey>> = _apiKeys.asStateFlow()
 
+    private val _activityEvents = MutableStateFlow<List<ActivityEvent>>(emptyList())
+    val activityEvents: StateFlow<List<ActivityEvent>> = _activityEvents.asStateFlow()
+
     private val _isDarkMode = MutableStateFlow(false)
     val isDarkMode: StateFlow<Boolean> = _isDarkMode.asStateFlow()
 
@@ -93,18 +103,20 @@ class SmartLinkRepository(context: Context) {
     private var cachedLiveVirtualAccount: VirtualAccountInfo? = null
 
     init {
-        seedDemoAccountsIfNeeded()
+        val removedDemoUids = db.deleteDemoAccounts()
         _isDarkMode.value = db.getPref("dark_mode") == "true"
         val savedUid = db.getPref("active_user_uid")
         if (!savedUid.isNullOrBlank()) {
-            db.getUserByUid(savedUid)?.let { loadUserSession(it) }
+            if (savedUid in removedDemoUids) {
+                db.setPref("active_user_uid", null)
+                db.setPref("backend_access_token", null)
+                db.setPref("supabase_refresh_token", null)
+                db.setPref("supabase_uid", null)
+            } else {
+                db.getUserByUid(savedUid)?.let { loadUserSession(it) }
+            }
         }
         updateCloudSyncSessionFlag()
-    }
-
-    private fun isDemoAccount(email: String): Boolean {
-        val clean = email.trim().lowercase()
-        return clean == "user@smartlinkng.com.ng" || clean == "admin@smartlinkng.com.ng"
     }
 
     private fun activeBearerToken(): String? {
@@ -118,9 +130,10 @@ class SmartLinkRepository(context: Context) {
     }
 
     private fun isLiveSessionActive(): Boolean {
-        val user = _currentUser.value ?: return false
-        if (isDemoAccount(user.email)) return SecretsConfig.hasDeveloperApiKey
-        return !db.getPref("backend_access_token").isNullOrBlank() || SecretsConfig.hasDeveloperApiKey
+        if (_currentUser.value == null) return false
+        return !db.getPref("backend_access_token").isNullOrBlank() ||
+            !db.getPref("active_user_uid").isNullOrBlank() ||
+            SecretsConfig.hasDeveloperApiKey
     }
 
     private fun updateCloudSyncSessionFlag() {
@@ -128,76 +141,6 @@ class SmartLinkRepository(context: Context) {
             isLiveSession = isLiveSessionActive(),
             backendHost = SecretsConfig.displayBackendHost,
             supabaseConfigured = SecretsConfig.isSupabaseConfigured
-        )
-    }
-
-    private fun seedDemoAccountsIfNeeded() {
-        val demoEmail = "user@smartlinkng.com.ng"
-        if (db.getUserByEmail(demoEmail) == null) {
-            val demoUser = UserProfile(
-                uid = "USR-DEMO-001",
-                email = demoEmail,
-                fullName = "Abubakar Muhammad",
-                phoneNumber = "08031234567",
-                role = UserRole.CUSTOMER,
-                walletBalance = 25000.0,
-                referralCode = "SML-934750",
-                hasTransactionPin = true,
-                pinRequiredForTransactions = false,
-                transactionPin = "1234"
-            )
-            db.insertUser(demoUser, "SmartLink@2026")
-            seedInitialHistory(demoUser)
-        }
-        val adminEmail = "admin@smartlinkng.com.ng"
-        if (db.getUserByEmail(adminEmail) == null) {
-            val adminUser = UserProfile(
-                uid = "ADM-SUPER-001",
-                email = adminEmail,
-                fullName = "SmartLink Administrator",
-                phoneNumber = "08085490982",
-                role = UserRole.SUPER_ADMIN,
-                walletBalance = 150000.0,
-                referralCode = "SML-ADMIN",
-                hasTransactionPin = true,
-                pinRequiredForTransactions = false,
-                transactionPin = "1234"
-            )
-            db.insertUser(adminUser, "Admin@2026")
-            seedInitialHistory(adminUser)
-        }
-    }
-
-    private fun seedInitialHistory(user: UserProfile) {
-        val now = System.currentTimeMillis()
-        db.insertTransaction(
-            WalletTransaction(
-                id = "TXN-SEED-${user.uid}-1",
-                userId = user.uid,
-                reference = "SL-FUND-901827",
-                type = TransactionType.WALLET_FUNDING,
-                serviceName = "Virtual Bank Funding",
-                description = "Instant transfer via PalmPay Virtual Account",
-                amount = user.walletBalance,
-                balanceBefore = 0.0,
-                balanceAfter = user.walletBalance,
-                status = TransactionStatus.SUCCESS,
-                recipientDetails = "PalmPay Gateway",
-                portal = "VIRTUAL_ACCOUNT",
-                createdAt = now - 3_600_000L * 18
-            )
-        )
-        db.insertApiKey(
-            DeveloperApiKey(
-                id = "KEY-SEED-${user.uid}",
-                userId = user.uid,
-                name = "Default Production Key",
-                prefix = "sml_live_",
-                maskedKey = "sml_live_••••••••89a4",
-                environment = "LIVE",
-                status = "ACTIVE",
-                createdAt = now - 3_600_000L * 48
-            )
         )
     }
 
@@ -214,6 +157,7 @@ class SmartLinkRepository(context: Context) {
             _verifications.value = emptyList()
             _cacApplications.value = emptyList()
             _apiKeys.value = emptyList()
+            _activityEvents.value = emptyList()
             return
         }
         val isAdmin = user.role == UserRole.ADMIN || user.role == UserRole.SUPER_ADMIN || user.role == UserRole.STAFF
@@ -221,6 +165,7 @@ class SmartLinkRepository(context: Context) {
         _verifications.value = db.getVerificationsForUser(user.uid)
         _cacApplications.value = db.getCacApplicationsForUser(user.uid, includeAll = isAdmin)
         _apiKeys.value = db.getApiKeysForUser(user.uid)
+        _activityEvents.value = db.getActivityEventsForUser(user.uid)
     }
 
     fun toggleDarkMode() {
@@ -258,12 +203,15 @@ class SmartLinkRepository(context: Context) {
                 }
             }
 
-            // 2. Refresh Supabase token if needed and sync user's wallet & transactions
+            // 2. Refresh Supabase token if needed and sync user's wallet, history & events from Turso + Supabase
             refreshSupabaseSessionIfPossible()
             val bearer = activeBearerToken()
             val initialUser = _currentUser.value
-            if (bearer != null && initialUser != null && (!isDemoAccount(initialUser.email) || SecretsConfig.hasDeveloperApiKey)) {
-                var activeUser: com.example.model.UserProfile = initialUser
+            if (initialUser != null) {
+                var activeUser: UserProfile = initialUser
+                val supabaseUid = db.getPref("supabase_uid")?.takeIf { it.isNotBlank() }
+                val candidateUids = listOfNotNull(activeUser.uid, supabaseUid).distinct()
+
                 fetchBestBackendBalance(bearer, activeUser.uid)?.let { liveBal ->
                     val updated = activeUser.copy(walletBalance = liveBal)
                     db.updateUser(updated)
@@ -271,7 +219,8 @@ class SmartLinkRepository(context: Context) {
                     activeUser = updated
                 }
 
-                runCatching { backendApi.getOrCreateVirtualAccount(bearer) }.getOrNull()?.let { resp ->
+                // Virtual Account from Turso Express or v1
+                runCatching { backendApi.getVirtualAccountByUid(bearer, activeUser.uid, activeUser.uid) }.getOrNull()?.let { resp ->
                     if (resp.isSuccessful) {
                         val body = resp.body()
                         val dataObj = body?.obj("data", "account", "virtualAccount") ?: body
@@ -287,48 +236,159 @@ class SmartLinkRepository(context: Context) {
                         }
                     }
                 }
-
-                val supabaseUid = db.getPref("supabase_uid")?.takeIf { it.isNotBlank() } ?: activeUser.uid
+                if (cachedLiveVirtualAccount == null && bearer != null) {
+                    runCatching { backendApi.getOrCreateVirtualAccount(bearer) }.getOrNull()?.let { resp ->
+                        if (resp.isSuccessful) {
+                            val body = resp.body()
+                            val dataObj = body?.obj("data", "account", "virtualAccount") ?: body
+                            val acctNum = dataObj?.str("accountNumber", "account_number", "nuban")
+                            if (!acctNum.isNullOrBlank()) {
+                                cachedLiveVirtualAccount = VirtualAccountInfo(
+                                    bankName = dataObj.str("bankName", "bank_name") ?: "PalmPay",
+                                    accountNumber = acctNum,
+                                    accountName = dataObj.str("accountName", "account_name") ?: "SMARTLINK / ${activeUser.fullName.uppercase()}",
+                                    providerName = dataObj.str("provider", "providerName") ?: "SmartLink Banking Gateway",
+                                    reference = dataObj.str("reference") ?: "SL-${activeUser.uid}"
+                                )
+                            }
+                        }
+                    }
+                }
 
                 val txRows = mutableListOf<JsonObject>()
-                val txCalls: List<suspend () -> Response<JsonObject>> = listOf(
-                    { backendApi.getTransactions(bearer) },
-                    { backendApi.getTransactionsV1(bearer) },
-                    { backendApi.getWalletTransactions(bearer) },
-                    { backendApi.getWalletsTransactions(bearer) }
-                )
-                for (call in txCalls) {
-                    val resp = runCatching { call() }.getOrNull()
-                    if (resp != null && resp.isSuccessful) {
-                        val arr = extractArrayFromJson(
-                            resp.body(),
-                            "transactions", "walletTransactions", "wallet_transactions", "history", "items", "rows", "records", "data"
-                        )
-                        if (arr != null && arr.isNotEmpty()) {
-                            arr.forEach { elem -> runCatching { elem.jsonObject }.getOrNull()?.let { txRows.add(it) } }
-                            break
+                val verRows = mutableListOf<JsonObject>()
+                val eventRows = mutableListOf<Pair<String, JsonObject>>()
+                val filingRows = mutableListOf<JsonObject>()
+
+                // A. Query Turso Express backend endpoints for each candidate UID
+                for (uid in candidateUids) {
+                    runCatching { backendApi.getUserHistory(bearer, uid, uid) }.getOrNull()?.let { resp ->
+                        if (resp.isSuccessful) {
+                            val body = resp.body()
+                            extractArrayFromJson(body, "transactions")?.forEach { elem ->
+                                runCatching { elem.jsonObject }.getOrNull()?.let { txRows.add(it) }
+                            }
+                            extractArrayFromJson(body, "vtuServices")?.forEach { elem ->
+                                runCatching { elem.jsonObject }.getOrNull()?.let { txRows.add(it) }
+                            }
+                            extractArrayFromJson(body, "walletLogs")?.forEach { elem ->
+                                runCatching { elem.jsonObject }.getOrNull()?.let {
+                                    txRows.add(it)
+                                    eventRows.add("WALLET_LOG" to it)
+                                }
+                            }
+                            extractArrayFromJson(body, "verifications")?.forEach { elem ->
+                                runCatching { elem.jsonObject }.getOrNull()?.let { verRows.add(it) }
+                            }
+                            extractArrayFromJson(body, "activityLogs")?.forEach { elem ->
+                                runCatching { elem.jsonObject }.getOrNull()?.let { eventRows.add("ACTIVITY" to it) }
+                            }
+                            extractArrayFromJson(body, "logins")?.forEach { elem ->
+                                runCatching { elem.jsonObject }.getOrNull()?.let { eventRows.add("LOGIN" to it) }
+                            }
+                            extractArrayFromJson(body, "notifications")?.forEach { elem ->
+                                runCatching { elem.jsonObject }.getOrNull()?.let { eventRows.add("NOTIFICATION" to it) }
+                            }
                         }
                     }
-                }
-                val supApi = supabaseApi
-                val anonKey = SecretsConfig.supabaseAnonKey
-                if (txRows.isEmpty() && supApi != null && anonKey != null) {
-                    val supTxResp = runCatching { supApi.getSupabaseTransactions(anonKey, bearer, "eq.$supabaseUid") }.getOrNull()
-                    if (supTxResp != null && supTxResp.isSuccessful) {
-                        supTxResp.body()?.forEach { elem -> runCatching { elem.jsonObject }.getOrNull()?.let { txRows.add(it) } }
+
+                    val extraTxCalls: List<suspend () -> Response<JsonObject>> = listOf(
+                        { backendApi.getWalletHistoryByUid(bearer, uid, uid) },
+                        { backendApi.getTransactionHistoryByUserId(bearer, uid, uid) },
+                        { backendApi.getFundingHistoryByUserId(bearer, uid, uid) },
+                        { backendApi.getBillsHistoryByUserId(bearer, uid, uid) }
+                    )
+                    for (call in extraTxCalls) {
+                        val resp = runCatching { call() }.getOrNull()
+                        if (resp != null && resp.isSuccessful) {
+                            extractArrayFromJson(
+                                resp.body(),
+                                "transactions", "history", "walletTransactions", "wallet_transactions", "items", "rows", "records", "data"
+                            )?.forEach { elem ->
+                                runCatching { elem.jsonObject }.getOrNull()?.let { txRows.add(it) }
+                            }
+                        }
                     }
-                    if (txRows.isEmpty()) {
-                        val supWalletTxResp = runCatching { supApi.getSupabaseWalletTransactions(anonKey, bearer, "eq.$supabaseUid") }.getOrNull()
-                        if (supWalletTxResp != null && supWalletTxResp.isSuccessful) {
-                            supWalletTxResp.body()?.forEach { elem -> runCatching { elem.jsonObject }.getOrNull()?.let { txRows.add(it) } }
+
+                    val extraVerCalls: List<suspend () -> Response<JsonObject>> = listOf(
+                        { backendApi.getVerifyHistoryByUid(bearer, uid, uid) },
+                        { backendApi.getVerificationSlipsByUserId(bearer, uid, uid) }
+                    )
+                    for (call in extraVerCalls) {
+                        val resp = runCatching { call() }.getOrNull()
+                        if (resp != null && resp.isSuccessful) {
+                            extractArrayFromJson(
+                                resp.body(),
+                                "history", "slips", "verifications", "records", "items", "data"
+                            )?.forEach { elem ->
+                                runCatching { elem.jsonObject }.getOrNull()?.let { verRows.add(it) }
+                            }
+                        }
+                    }
+
+                    runCatching { backendApi.getActivityLogsByUserId(bearer, uid, uid) }.getOrNull()?.let { resp ->
+                        if (resp.isSuccessful) {
+                            extractArrayFromJson(resp.body(), "logs", "activityLogs", "items", "data")?.forEach { elem ->
+                                runCatching { elem.jsonObject }.getOrNull()?.let { eventRows.add("ACTIVITY" to it) }
+                            }
+                        }
+                    }
+                    runCatching { backendApi.getNotificationsByUserId(bearer, uid, uid) }.getOrNull()?.let { resp ->
+                        if (resp.isSuccessful) {
+                            extractArrayFromJson(resp.body(), "notifications", "items", "data")?.forEach { elem ->
+                                runCatching { elem.jsonObject }.getOrNull()?.let { eventRows.add("NOTIFICATION" to it) }
+                            }
                         }
                     }
                 }
 
+                // B. Also query Supabase REST tables so records stored in Supabase always appear alongside Turso
+                val supApi = supabaseApi
+                val anonKey = SecretsConfig.supabaseAnonKey
+                if (supApi != null && anonKey != null && bearer != null) {
+                    for (uid in candidateUids) {
+                        val filter = "eq.$uid"
+                        runCatching { supApi.getSupabaseTransactions(anonKey, bearer, filter) }.getOrNull()?.let { r ->
+                            if (r.isSuccessful) r.body()?.forEach { e -> runCatching { e.jsonObject }.getOrNull()?.let { txRows.add(it) } }
+                        }
+                        runCatching { supApi.getSupabaseWalletTransactions(anonKey, bearer, filter) }.getOrNull()?.let { r ->
+                            if (r.isSuccessful) r.body()?.forEach { e -> runCatching { e.jsonObject }.getOrNull()?.let { txRows.add(it) } }
+                        }
+                        runCatching { supApi.getSupabaseWalletLedger(anonKey, bearer, filter) }.getOrNull()?.let { r ->
+                            if (r.isSuccessful) r.body()?.forEach { e ->
+                                runCatching { e.jsonObject }.getOrNull()?.let {
+                                    txRows.add(it)
+                                    eventRows.add("WALLET_LOG" to it)
+                                }
+                            }
+                        }
+                        runCatching { supApi.getSupabaseVerifications(anonKey, bearer, filter) }.getOrNull()?.let { r ->
+                            if (r.isSuccessful) r.body()?.forEach { e -> runCatching { e.jsonObject }.getOrNull()?.let { verRows.add(it) } }
+                        }
+                        runCatching { supApi.getSupabaseVerificationRecords(anonKey, bearer, filter) }.getOrNull()?.let { r ->
+                            if (r.isSuccessful) r.body()?.forEach { e -> runCatching { e.jsonObject }.getOrNull()?.let { verRows.add(it) } }
+                        }
+                        runCatching { supApi.getSupabaseCacApplications(anonKey, bearer, filter) }.getOrNull()?.let { r ->
+                            if (r.isSuccessful) r.body()?.forEach { e -> runCatching { e.jsonObject }.getOrNull()?.let { filingRows.add(it) } }
+                        }
+                        runCatching { supApi.getSupabaseManualServices(anonKey, bearer, filter) }.getOrNull()?.let { r ->
+                            if (r.isSuccessful) r.body()?.forEach { e -> runCatching { e.jsonObject }.getOrNull()?.let { filingRows.add(it) } }
+                        }
+                        runCatching { supApi.getSupabaseActivityLogs(anonKey, bearer, filter) }.getOrNull()?.let { r ->
+                            if (r.isSuccessful) r.body()?.forEach { e ->
+                                runCatching { e.jsonObject }.getOrNull()?.let { eventRows.add("ACTIVITY" to it) }
+                            }
+                        }
+                    }
+                }
+
+                // Persist merged transactions (deduplicated by id/reference)
+                val seenTxKeys = HashSet<String>()
                 txRows.forEach { o ->
-                    val ref = o.str("reference", "ref", "txRef", "id") ?: return@forEach
-                    val txId = o.str("id", "_id") ?: "TXN-$ref"
-                    val rawAmt = o.dbl("amount", "totalAmount", "total") ?: 0.0
+                    val ref = o.str("reference", "transaction_id", "ledger_id", "ref", "txRef", "id") ?: return@forEach
+                    val txId = o.str("id", "transaction_id", "ledger_id", "_id") ?: "TXN-$ref"
+                    if (!seenTxKeys.add(ref) && !seenTxKeys.add(txId)) return@forEach
+                    val rawAmt = o.dbl("amount", "total_amount", "totalAmount", "total") ?: 0.0
                     val amt = abs(rawAmt)
                     val fee = abs(o.dbl("fee", "charge") ?: 0.0)
                     val statusStr = (o.str("status", "state") ?: "SUCCESS").uppercase()
@@ -337,57 +397,36 @@ class SmartLinkRepository(context: Context) {
                         statusStr.contains("FAIL") || statusStr.contains("ERR") || statusStr.contains("REV") -> TransactionStatus.FAILED
                         else -> TransactionStatus.SUCCESS
                     }
-                    val typeStr = (o.str("type", "txType", "category") ?: "VTU_DATA").uppercase()
-                    val txType = mapBackendTxType(typeStr)
+                    val typeStr = (o.str("entry_type", "entryType", "service_type", "serviceType", "type", "txType", "service_category", "category") ?: "VTU_DATA").uppercase()
+                    val txType = if (typeStr == "CREDIT") TransactionType.WALLET_FUNDING else mapBackendTxType(typeStr)
                     db.insertTransaction(
                         WalletTransaction(
                             id = txId,
                             userId = activeUser.uid,
                             reference = ref,
                             type = txType,
-                            serviceName = o.str("serviceName", "service_name", "title", "service") ?: "Cloud Transaction",
+                            serviceName = o.str("serviceName", "service_name", "title", "service", "entry_type") ?: "Cloud Transaction",
                             description = o.str("description", "details", "narration") ?: ref,
                             amount = amt,
                             fee = fee,
-                            balanceBefore = o.dbl("balanceBefore", "balance_before") ?: activeUser.walletBalance,
-                            balanceAfter = o.dbl("balanceAfter", "balance_after") ?: activeUser.walletBalance,
+                            balanceBefore = o.dbl("wallet_balance_before", "balanceBefore", "balance_before") ?: activeUser.walletBalance,
+                            balanceAfter = o.dbl("wallet_balance_after", "balanceAfter", "balance_after") ?: activeUser.walletBalance,
                             status = txStatus,
                             recipientDetails = o.str("recipient", "recipientDetails", "recipient_details", "target") ?: "",
-                            tokenOrPin = o.str("token", "tokenOrPin", "token_or_pin", "pin") ?: "",
-                            portal = o.str("portal") ?: "CLOUD_SYNC",
+                            tokenOrPin = o.str("token", "tokenOrPin", "token_or_pin", "pins", "pin") ?: "",
+                            portal = o.str("portal", "provider") ?: "CLOUD_SYNC",
                             createdAt = parseTimestampMillis(o)
                         )
                     )
                 }
 
-                val verRows = mutableListOf<JsonObject>()
-                val verCalls: List<suspend () -> Response<JsonObject>> = listOf(
-                    { backendApi.getVerificationsV1(bearer) },
-                    { backendApi.getVerifications(bearer) }
-                )
-                for (call in verCalls) {
-                    val resp = runCatching { call() }.getOrNull()
-                    if (resp != null && resp.isSuccessful) {
-                        val arr = extractArrayFromJson(
-                            resp.body(),
-                            "verifications", "slips", "records", "items", "rows", "data"
-                        )
-                        if (arr != null && arr.isNotEmpty()) {
-                            arr.forEach { elem -> runCatching { elem.jsonObject }.getOrNull()?.let { verRows.add(it) } }
-                            break
-                        }
-                    }
-                }
-                if (verRows.isEmpty() && supApi != null && anonKey != null) {
-                    val supVerResp = runCatching { supApi.getSupabaseVerifications(anonKey, bearer, "eq.$supabaseUid") }.getOrNull()
-                    if (supVerResp != null && supVerResp.isSuccessful) {
-                        supVerResp.body()?.forEach { elem -> runCatching { elem.jsonObject }.getOrNull()?.let { verRows.add(it) } }
-                    }
-                }
+                // Persist merged verifications
+                val seenVerKeys = HashSet<String>()
                 verRows.forEach { o ->
-                    val ref = o.str("reference", "trackingId", "tracking_id", "id") ?: return@forEach
+                    val ref = o.str("reference", "trackingId", "tracking_id", "slip_id", "id") ?: return@forEach
                     val verId = o.str("id", "slipId", "slip_id") ?: "VER-$ref"
-                    val rawType = (o.str("serviceType", "service_type", "type") ?: "NIN").uppercase()
+                    if (!seenVerKeys.add(verId)) return@forEach
+                    val rawType = (o.str("verification_type", "verificationType", "serviceType", "service_type", "type") ?: "NIN").uppercase()
                     val vType = when {
                         rawType.contains("BVN") && rawType.contains("PHONE") -> VerificationType.BVN_PHONE
                         rawType.contains("BVN") -> VerificationType.BVN
@@ -397,7 +436,7 @@ class SmartLinkRepository(context: Context) {
                         rawType.contains("PASS") -> VerificationType.PASSPORT
                         else -> VerificationType.NIN
                     }
-                    val verifiedVal = o.str("verifiedId", "verified_id", "nin", "bvn", "rcNumber", "accountNumber") ?: "*********"
+                    val verifiedVal = o.str("target_id", "targetId", "verifiedId", "verified_id", "nin", "bvn", "rcNumber", "accountNumber") ?: "*********"
                     db.insertVerification(
                         VerificationRecord(
                             id = verId,
@@ -415,7 +454,7 @@ class SmartLinkRepository(context: Context) {
                             stateOfOrigin = o.str("stateOfOrigin", "state_of_origin", "state") ?: "FCT Abuja",
                             lga = o.str("lga") ?: "N/A",
                             address = o.str("address") ?: "Verified Registry Address",
-                            slipFormat = o.str("slipFormat", "slip_format", "format") ?: "Official Registry Report",
+                            slipFormat = o.str("slipFormat", "slip_format", "slip_type", "format") ?: "Official Registry Report",
                             fee = o.dbl("fee", "amount") ?: 0.0,
                             status = (o.str("status") ?: "SUCCESS").uppercase(),
                             providerName = o.str("providerName", "provider_name", "provider") ?: "SmartLink Registry",
@@ -424,30 +463,19 @@ class SmartLinkRepository(context: Context) {
                     )
                 }
 
-                val filingRows = mutableListOf<JsonObject>()
-                runCatching { backendApi.getManualServices(bearer) }.getOrNull()?.let { resp ->
-                    if (resp.isSuccessful) {
-                        val arr = extractArrayFromJson(resp.body(), "submissions", "requests", "filings", "manualServices", "items", "rows", "data")
-                        arr?.forEach { elem -> runCatching { elem.jsonObject }.getOrNull()?.let { filingRows.add(it) } }
-                    }
-                }
-                if (filingRows.isEmpty() && supApi != null && anonKey != null) {
-                    val supManualResp = runCatching { supApi.getSupabaseManualServices(anonKey, bearer, "eq.$supabaseUid") }.getOrNull()
-                    if (supManualResp != null && supManualResp.isSuccessful) {
-                        supManualResp.body()?.forEach { elem -> runCatching { elem.jsonObject }.getOrNull()?.let { filingRows.add(it) } }
-                    }
-                }
+                // Persist merged CAC/manual filings
                 filingRows.forEach { o ->
-                    val filingId = o.str("id", "reference") ?: return@forEach
+                    val filingId = o.str("id", "application_id", "reference") ?: return@forEach
                     db.insertCacApplication(
                         CacFilingApplication(
                             id = filingId,
                             userId = activeUser.uid,
-                            serviceId = o.str("serviceId", "service_id") ?: "manual_service",
-                            serviceName = o.str("serviceName", "service_name", "title") ?: "Corporate Filing",
-                            proposedName1 = o.str("proposedName1", "proposed_name_1", "businessName", "targetName") ?: o.str("serviceName", "service_name") ?: filingId,
+                            serviceId = o.str("serviceId", "service_id", "application_type") ?: "manual_service",
+                            serviceName = o.str("serviceName", "service_name", "application_type", "title") ?: "Corporate Filing",
+                            proposedName1 = o.str("proposedName1", "proposed_name_1", "approved_name", "businessName", "targetName")
+                                ?: o.str("serviceName", "service_name") ?: filingId,
                             proposedName2 = o.str("proposedName2", "proposed_name_2") ?: "",
-                            natureOfBusiness = o.str("natureOfBusiness", "nature_of_business", "category") ?: "General Filing",
+                            natureOfBusiness = o.str("natureOfBusiness", "nature_of_business", "business_type", "category") ?: "General Filing",
                             applicantName = o.str("applicantName", "applicant_name", "fullName") ?: activeUser.fullName,
                             applicantPhone = o.str("applicantPhone", "applicant_phone", "phone") ?: activeUser.phoneNumber,
                             fee = o.dbl("fee", "amount") ?: 0.0,
@@ -458,31 +486,68 @@ class SmartLinkRepository(context: Context) {
                     )
                 }
 
-                runCatching { backendApi.listDeveloperKeys(bearer) }.getOrNull()?.let { resp ->
-                    if (resp.isSuccessful) {
-                        val body = resp.body()
-                        val arr = extractArrayFromJson(body, "keys", "data", "items")
-                        arr?.forEach { elem ->
-                            val o = runCatching { elem.jsonObject }.getOrNull() ?: return@forEach
-                            val keyId = o.str("id") ?: return@forEach
-                            db.insertApiKey(
-                                DeveloperApiKey(
-                                    id = keyId,
-                                    userId = activeUser.uid,
-                                    name = o.str("name") ?: "API Key",
-                                    prefix = o.str("prefix") ?: "sk_live_",
-                                    maskedKey = o.str("maskedKey", "masked_key", "keyPreview") ?: "sk_live_••••••",
-                                    environment = (o.str("environment", "env") ?: "LIVE").uppercase(),
-                                    status = (o.str("status") ?: "ACTIVE").uppercase(),
-                                    createdAt = parseTimestampMillis(o)
+                // Persist merged Events (Activity logs, Login events, Wallet logs, Notifications)
+                val seenEventIds = HashSet<String>()
+                eventRows.forEach { (defaultCat, o) ->
+                    val evtId = o.str("id", "log_id", "ledger_id", "reference")
+                        ?: "EVT-${abs(o.toString().hashCode())}"
+                    if (!seenEventIds.add(evtId)) return@forEach
+                    val rawCat = (o.str("activityType", "activity_type", "category", "entry_type", "type") ?: defaultCat).uppercase()
+                    val category = when {
+                        defaultCat == "LOGIN" || rawCat.contains("LOGIN") || rawCat.contains("SIGN") -> "LOGIN"
+                        defaultCat == "WALLET_LOG" || rawCat.contains("CREDIT") || rawCat.contains("DEBIT") || rawCat.contains("WALLET") -> "WALLET"
+                        defaultCat == "NOTIFICATION" -> "ALERT"
+                        else -> "ACTIVITY"
+                    }
+                    val title = o.str("title", "action", "serviceName", "service_name", "event_type")
+                        ?: when (category) {
+                            "LOGIN" -> "Account Sign-In Event"
+                            "WALLET" -> "Wallet Ledger Event"
+                            "ALERT" -> "Account Notification"
+                            else -> "Account Activity"
+                        }
+                    val desc = o.str("description", "message", "details", "resource_type", "ip_address")
+                        ?: o.str("action", "status")
+                        ?: "Recorded on SmartLink cloud"
+                    db.insertActivityEvent(
+                        ActivityEvent(
+                            id = evtId,
+                            userId = activeUser.uid,
+                            category = category,
+                            title = title.replace("_", " "),
+                            description = desc,
+                            status = (o.str("status") ?: "SUCCESS").uppercase(),
+                            reference = o.str("reference", "log_id", "resource_id") ?: "",
+                            createdAt = parseTimestampMillis(o)
+                        )
+                    )
+                }
+
+                if (bearer != null) {
+                    runCatching { backendApi.listDeveloperKeys(bearer) }.getOrNull()?.let { resp ->
+                        if (resp.isSuccessful) {
+                            val body = resp.body()
+                            val arr = extractArrayFromJson(body, "keys", "data", "items")
+                            arr?.forEach { elem ->
+                                val o = runCatching { elem.jsonObject }.getOrNull() ?: return@forEach
+                                val keyId = o.str("id") ?: return@forEach
+                                db.insertApiKey(
+                                    DeveloperApiKey(
+                                        id = keyId,
+                                        userId = activeUser.uid,
+                                        name = o.str("name") ?: "API Key",
+                                        prefix = o.str("prefix") ?: "sk_live_",
+                                        maskedKey = o.str("maskedKey", "masked_key", "keyPreview") ?: "sk_live_••••••",
+                                        environment = (o.str("environment", "env") ?: "LIVE").uppercase(),
+                                        status = (o.str("status") ?: "ACTIVE").uppercase(),
+                                        createdAt = parseTimestampMillis(o)
+                                    )
                                 )
-                            )
+                            }
                         }
                     }
                 }
                 refreshUserCollections(activeUser)
-            } else if (initialUser != null) {
-                refreshUserCollections(initialUser)
             }
 
             val next = CloudSyncState(
@@ -525,27 +590,26 @@ class SmartLinkRepository(context: Context) {
             return@withContext Result.failure(IllegalArgumentException("Email and password are required."))
         }
 
-        // Explicit local demo accounts stay isolated from production Supabase/Express servers
-        if (isDemoAccount(cleanEmail)) {
-            val demoUser = db.getUserByEmailAndPassword(cleanEmail, password)
-                ?: return@withContext Result.failure(IllegalArgumentException("Invalid demo credentials."))
-            db.setPref("backend_access_token", null)
-            db.setPref("supabase_refresh_token", null)
-            loadUserSession(demoUser)
-            return@withContext Result.success(demoUser)
-        }
-
-        // 1. Try Supabase Auth if configured in AI Studio Secrets (.env)
+        // 1. Try Supabase Auth first
         val supApi = supabaseApi
         val anonKey = SecretsConfig.supabaseAnonKey
+        var supabaseErrMessage: String? = null
         if (supApi != null && anonKey != null) {
-            val supResp = runCatching {
+            var supResp = runCatching {
                 supApi.signInWithPassword(anonKey, SupabaseSignInRequest(cleanEmail, password))
-            }.getOrElse { ex ->
-                return@withContext Result.failure(IllegalStateException("Unable to reach Supabase Auth: ${ex.localizedMessage}"))
+            }.getOrNull()
+
+            if (supResp != null && !supResp.isSuccessful) {
+                val errBody = parseErrorBody(supResp, "")
+                if (errBody.contains("not confirmed", ignoreCase = true) || errBody.contains("email_not_confirmed", ignoreCase = true)) {
+                    runCatching { backendApi.verifyAccountNow(EmailOnlyRequest(cleanEmail)) }
+                    supResp = runCatching {
+                        supApi.signInWithPassword(anonKey, SupabaseSignInRequest(cleanEmail, password))
+                    }.getOrNull()
+                }
             }
 
-            if (supResp.isSuccessful) {
+            if (supResp != null && supResp.isSuccessful) {
                 val body = supResp.body()
                 val token = body?.accessToken
                 val supUser = body?.user
@@ -553,48 +617,72 @@ class SmartLinkRepository(context: Context) {
                     db.setPref("backend_access_token", token)
                     body.refreshToken?.let { db.setPref("supabase_refresh_token", it) }
                     if (supUser.id.isNotBlank()) db.setPref("supabase_uid", supUser.id)
+
+                    val fallbackName = supUser.userMetadata?.str("full_name", "fullName") ?: cleanEmail.substringBefore("@")
+                    val fallbackPhone = supUser.userMetadata?.str("phone", "phoneNumber") ?: supUser.phone.orEmpty()
+                    val syncResp = runCatching {
+                        backendApi.syncSupabaseUser(
+                            "Bearer $token",
+                            SyncSupabaseUserRequest(
+                                id = supUser.id,
+                                uid = supUser.id,
+                                email = supUser.email ?: cleanEmail,
+                                fullName = fallbackName,
+                                phoneNumber = fallbackPhone,
+                                isVerified = true
+                            )
+                        )
+                    }.getOrNull()
+                    val syncedUserObj = if (syncResp != null && syncResp.isSuccessful) {
+                        syncResp.body()?.obj("user", "data")
+                    } else null
+
+                    val resolvedUid = syncedUserObj?.str("uid", "id")
+                        ?: supUser.id.ifBlank { "SUP-${UUID.randomUUID().toString().take(8)}" }
+
                     val profile = hydrateBackendUser(
-                        uid = supUser.id.ifBlank { "SUP-${UUID.randomUUID().toString().take(8)}" },
-                        email = supUser.email ?: cleanEmail,
-                        fallbackName = supUser.userMetadata?.str("full_name", "fullName") ?: cleanEmail.substringBefore("@"),
-                        fallbackPhone = supUser.userMetadata?.str("phone", "phoneNumber") ?: supUser.phone.orEmpty(),
+                        uid = resolvedUid,
+                        email = syncedUserObj?.str("email") ?: supUser.email ?: cleanEmail,
+                        fallbackName = syncedUserObj?.str("fullName", "full_name", "name") ?: fallbackName,
+                        fallbackPhone = syncedUserObj?.str("phoneNumber", "phone_number", "phone") ?: fallbackPhone,
                         bearer = "Bearer $token",
-                        metadataBalanceHint = extractWalletBalanceFromJson(supUser.userMetadata)
+                        metadataBalanceHint = extractWalletBalanceFromJson(syncedUserObj) ?: extractWalletBalanceFromJson(supUser.userMetadata)
                     )
                     loadUserSession(profile)
                     syncCloudData()
                     return@withContext Result.success(profile)
                 }
-            } else {
-                val errText = parseErrorBody(supResp, "Supabase sign-in failed (${supResp.code()}).")
-                return@withContext Result.failure(IllegalArgumentException(errText))
+            } else if (supResp != null) {
+                supabaseErrMessage = parseErrorBody(supResp, "")
             }
         }
 
-        // 2. Fallback: Hosted Express Backend (/api/auth/login)
+        // 2. Try Hosted Express + Turso Backend (/api/auth/login)
         val expResp = runCatching {
             backendApi.loginExpress(ExpressLoginRequest(cleanEmail, password))
         }.getOrElse { ex ->
             return@withContext Result.failure(
-                IllegalStateException("Network error connecting to ${SecretsConfig.displayBackendHost}: ${ex.localizedMessage}")
+                IllegalStateException(supabaseErrMessage?.takeIf { it.isNotBlank() }
+                    ?: "Network error connecting to server: ${ex.localizedMessage}")
             )
         }
 
         if (expResp.isSuccessful) {
             val body = expResp.body() ?: JsonObject(emptyMap())
             val dataObj = body.obj("data") ?: body
-            val token = dataObj.str("token", "accessToken", "access_token")
-            val userObj = dataObj.obj("user") ?: dataObj
+            val token = dataObj.str("token", "sessionToken", "accessToken", "access_token")
+            val userObj = dataObj.obj("user") ?: body.obj("user") ?: dataObj
             if (!token.isNullOrBlank()) {
                 db.setPref("backend_access_token", token)
             }
-            val uid = userObj.str("id", "uid") ?: "USR-${UUID.randomUUID().toString().take(8).uppercase()}"
+            val uid = userObj.str("uid", "id") ?: "USR-${UUID.randomUUID().toString().take(8).uppercase()}"
             val profile = hydrateBackendUser(
                 uid = uid,
                 email = userObj.str("email") ?: cleanEmail,
                 fallbackName = userObj.str("fullName", "full_name", "name") ?: cleanEmail.substringBefore("@"),
-                fallbackPhone = userObj.str("phone", "phoneNumber", "phone_number") ?: "",
-                bearer = token?.let { "Bearer $it" }
+                fallbackPhone = userObj.str("phoneNumber", "phone_number", "phone") ?: "",
+                bearer = token?.let { "Bearer $it" },
+                metadataBalanceHint = extractWalletBalanceFromJson(userObj)
             )
             loadUserSession(profile)
             syncCloudData()
@@ -603,7 +691,7 @@ class SmartLinkRepository(context: Context) {
 
         val errMsg = parseJsonResponseError(
             expResp,
-            "Sign-in rejected by ${SecretsConfig.displayBackendHost} (${expResp.code()}). Check credentials or add SUPABASE_URL & SUPABASE_ANON_KEY in Secrets."
+            supabaseErrMessage?.takeIf { it.isNotBlank() } ?: "Invalid email or password. Please check your credentials."
         )
         Result.failure(IllegalArgumentException(errMsg))
     }
@@ -628,36 +716,35 @@ class SmartLinkRepository(context: Context) {
         return null
     }
 
-    private suspend fun fetchBestBackendBalance(bearer: String, uid: String): Double? {
-        val balanceCalls: List<suspend () -> Response<JsonObject>> = listOf(
-            { backendApi.getWalletBalance(bearer) },
-            { backendApi.getWalletsBalance(bearer) },
-            { backendApi.getWalletsMe(bearer) },
-            { backendApi.getWalletsRoot(bearer) },
-            { backendApi.getWalletBalanceAlt(bearer) },
-            { backendApi.getWalletRoot(bearer) },
-            { backendApi.getAuthProfile(bearer) }
-        )
-        for (call in balanceCalls) {
-            val resp = runCatching { call() }.getOrNull()
-            if (resp != null && resp.isSuccessful) {
-                extractWalletBalanceFromJson(resp.body())?.let { return it }
-            }
+    private suspend fun fetchBestBackendBalance(bearer: String?, uid: String): Double? {
+        runCatching { backendApi.getWalletBalanceByUid(bearer, uid, uid) }.getOrNull()?.let { resp ->
+            if (resp.isSuccessful) extractWalletBalanceFromJson(resp.body())?.let { return it }
         }
-        val supApi = supabaseApi
-        val anonKey = SecretsConfig.supabaseAnonKey
-        val supUid = db.getPref("supabase_uid")?.takeIf { it.isNotBlank() } ?: uid
-        if (supApi != null && anonKey != null && supUid.isNotBlank()) {
-            runCatching { supApi.getSupabaseWallets(anonKey, bearer, "eq.$supUid") }.getOrNull()?.let { resp ->
-                if (resp.isSuccessful) {
-                    val first = resp.body()?.firstOrNull()?.let { runCatching { it.jsonObject }.getOrNull() }
-                    extractWalletBalanceFromJson(first)?.let { return it }
-                }
+        runCatching { backendApi.getAuthProfileByUid(bearer, uid, uid) }.getOrNull()?.let { resp ->
+            if (resp.isSuccessful) extractWalletBalanceFromJson(resp.body())?.let { return it }
+        }
+        if (bearer != null) {
+            runCatching { backendApi.getWalletBalance(bearer) }.getOrNull()?.let { resp ->
+                if (resp.isSuccessful) extractWalletBalanceFromJson(resp.body())?.let { return it }
             }
-            runCatching { supApi.getSupabaseProfiles(anonKey, bearer, "eq.$supUid") }.getOrNull()?.let { resp ->
-                if (resp.isSuccessful) {
-                    val first = resp.body()?.firstOrNull()?.let { runCatching { it.jsonObject }.getOrNull() }
-                    extractWalletBalanceFromJson(first)?.let { return it }
+            runCatching { backendApi.getAuthProfile(bearer) }.getOrNull()?.let { resp ->
+                if (resp.isSuccessful) extractWalletBalanceFromJson(resp.body())?.let { return it }
+            }
+            val supApi = supabaseApi
+            val anonKey = SecretsConfig.supabaseAnonKey
+            val supUid = db.getPref("supabase_uid")?.takeIf { it.isNotBlank() } ?: uid
+            if (supApi != null && anonKey != null && supUid.isNotBlank()) {
+                runCatching { supApi.getSupabaseWallets(anonKey, bearer, "eq.$supUid") }.getOrNull()?.let { resp ->
+                    if (resp.isSuccessful) {
+                        val first = resp.body()?.firstOrNull()?.let { runCatching { it.jsonObject }.getOrNull() }
+                        extractWalletBalanceFromJson(first)?.let { return it }
+                    }
+                }
+                runCatching { supApi.getSupabaseProfiles(anonKey, bearer, "eq.$supUid") }.getOrNull()?.let { resp ->
+                    if (resp.isSuccessful) {
+                        val first = resp.body()?.firstOrNull()?.let { runCatching { it.jsonObject }.getOrNull() }
+                        extractWalletBalanceFromJson(first)?.let { return it }
+                    }
                 }
             }
         }
@@ -676,7 +763,22 @@ class SmartLinkRepository(context: Context) {
         var fullName = fallbackName
         var phone = fallbackPhone
         var role = UserRole.CUSTOMER
+        var resolvedUid = uid
 
+        runCatching { backendApi.getAuthProfileByUid(bearer, uid, uid) }.getOrNull()?.let { resp ->
+            if (resp.isSuccessful) {
+                val o = resp.body()?.obj("user", "data") ?: resp.body()
+                if (o != null) {
+                    o.str("uid", "id")?.let { resolvedUid = it }
+                    o.str("fullName", "full_name", "name")?.let { fullName = it }
+                    o.str("phoneNumber", "phone_number", "phone")?.let { phone = it }
+                    extractWalletBalanceFromJson(resp.body())?.let { balance = it }
+                    o.str("role")?.uppercase()?.let { r ->
+                        role = runCatching { UserRole.valueOf(r) }.getOrDefault(UserRole.CUSTOMER)
+                    }
+                }
+            }
+        }
         if (bearer != null) {
             runCatching { backendApi.getAuthProfile(bearer) }.getOrNull()?.let { resp ->
                 if (resp.isSuccessful) {
@@ -691,23 +793,23 @@ class SmartLinkRepository(context: Context) {
                     }
                 }
             }
-            fetchBestBackendBalance(bearer, uid)?.let { balance = it }
         }
+        fetchBestBackendBalance(bearer, resolvedUid)?.let { balance = it }
 
-        val existing = db.getUserByEmail(email)
+        val existing = db.getUserByUid(resolvedUid) ?: db.getUserByEmail(email)
         val profile = UserProfile(
-            uid = existing?.uid ?: uid,
+            uid = resolvedUid,
             email = email,
             fullName = fullName,
             phoneNumber = phone,
             role = role,
             walletBalance = balance,
-            referralCode = existing?.referralCode ?: "SML-${abs(uid.hashCode()).toString().take(6).padStart(6, '4')}",
+            referralCode = existing?.referralCode ?: "SML-${abs(resolvedUid.hashCode()).toString().take(6).padStart(6, '4')}",
             hasTransactionPin = existing?.hasTransactionPin ?: false,
             pinRequiredForTransactions = existing?.pinRequiredForTransactions ?: false,
             transactionPin = existing?.transactionPin.orEmpty()
         )
-        if (existing == null) {
+        if (existing == null || existing.uid != resolvedUid) {
             db.insertUser(profile, "")
         } else {
             db.updateUser(profile)
@@ -729,54 +831,43 @@ class SmartLinkRepository(context: Context) {
         if (!phoneCheck.valid) return@withContext Result.failure(IllegalArgumentException(phoneCheck.error))
         if (password.length < 6) return@withContext Result.failure(IllegalArgumentException("Password must be at least 6 characters."))
 
-        // 1. Try Supabase Auth Sign Up if configured
-        val supApi = supabaseApi
-        val anonKey = SecretsConfig.supabaseAnonKey
-        if (supApi != null && anonKey != null) {
-            val supResp = runCatching {
-                supApi.signUp(
-                    anonKey,
-                    SupabaseSignUpRequest(
-                        email = emailCheck.formattedValue,
-                        password = password,
-                        data = mapOf("full_name" to cleanName, "phone" to phoneCheck.formattedValue)
-                    )
-                )
-            }.getOrElse { ex ->
-                return@withContext Result.failure(IllegalStateException("Supabase signup network error: ${ex.localizedMessage}"))
-            }
+        val cleanEmail = emailCheck.formattedValue
+        val cleanPhone = phoneCheck.formattedValue
 
-            if (supResp.isSuccessful) {
-                val body = supResp.body()
-                val token = body?.accessToken
-                val supUser = body?.user
-                if (token.isNullOrBlank()) {
-                    return@withContext Result.failure(
-                        IllegalStateException("Account created! Please check ${emailCheck.formattedValue} to confirm your email, then sign in.")
-                    )
-                }
-                db.setPref("backend_access_token", token)
-                body.refreshToken?.let { db.setPref("supabase_refresh_token", it) }
-                val profile = hydrateBackendUser(
-                    uid = supUser?.id?.takeIf { it.isNotBlank() } ?: "SUP-${UUID.randomUUID().toString().take(8)}",
-                    email = emailCheck.formattedValue,
-                    fallbackName = cleanName,
-                    fallbackPhone = phoneCheck.formattedValue,
-                    bearer = "Bearer $token"
-                )
-                loadUserSession(profile)
-                syncCloudData()
-                return@withContext Result.success(profile)
-            } else {
-                val msg = parseErrorBody(supResp, "Supabase registration failed (${supResp.code()}).")
-                return@withContext Result.failure(IllegalArgumentException(msg))
-            }
+        // 1. Check cloud database (Turso & Supabase) for existing email
+        val emailExistsResp = runCatching {
+            backendApi.checkEmailExists(EmailOnlyRequest(cleanEmail))
+        }.getOrElse { ex ->
+            return@withContext Result.failure(
+                IllegalStateException("Unable to verify account details. Check your internet connection: ${ex.localizedMessage}")
+            )
+        }
+        if (emailExistsResp.isSuccessful && emailExistsResp.body()?.bool("exists") == true) {
+            return@withContext Result.failure(
+                IllegalArgumentException("This email is already associated with another account. Sign in instead.")
+            )
         }
 
-        // 2. Fallback: Hosted Express Backend (/api/auth/register)
+        // 2. Check cloud database (Turso & Supabase) for existing phone number
+        val phoneExistsResp = runCatching {
+            backendApi.checkPhoneExists(PhoneOnlyRequest(phoneNumber = cleanPhone))
+        }.getOrNull()
+        if (phoneExistsResp != null && phoneExistsResp.isSuccessful && phoneExistsResp.body()?.bool("exists") == true) {
+            return@withContext Result.failure(
+                IllegalArgumentException("This phone number is already associated with another account. Change to another phone number.")
+            )
+        }
+
+        // 3. Register account via backend (creates user in Turso & Supabase without email confirmation link)
         val expResp = runCatching {
             backendApi.registerExpress(
-                ExpressRegisterRequest(cleanName, emailCheck.formattedValue, phoneCheck.formattedValue, password)
+                ExpressRegisterRequest(
+                    fullName = cleanName,
+                    email = cleanEmail,
+                    phoneNumber = cleanPhone,
+                    phone = cleanPhone,
+                    password = password
+                )
             )
         }.getOrElse { ex ->
             return@withContext Result.failure(IllegalStateException("Network error: ${ex.localizedMessage}"))
@@ -785,53 +876,230 @@ class SmartLinkRepository(context: Context) {
         if (expResp.isSuccessful) {
             val body = expResp.body() ?: JsonObject(emptyMap())
             val dataObj = body.obj("data") ?: body
-            val token = dataObj.str("token", "accessToken", "access_token")
-            val userObj = dataObj.obj("user") ?: dataObj
-            if (!token.isNullOrBlank()) db.setPref("backend_access_token", token)
+            var activeToken = dataObj.str("token", "sessionToken", "accessToken", "access_token")
+            val userObj = dataObj.obj("user") ?: body.obj("user") ?: dataObj
+            var resolvedUid = userObj.str("uid", "id")
+                ?: "USR-${UUID.randomUUID().toString().take(8).uppercase()}"
+
+            // 4. Auto-login immediately (including Supabase Auth session & user sync without requiring email confirmation)
+            val supApi = supabaseApi
+            val anonKey = SecretsConfig.supabaseAnonKey
+            if (supApi != null && anonKey != null) {
+                var supSignIn = runCatching {
+                    supApi.signInWithPassword(anonKey, SupabaseSignInRequest(cleanEmail, password))
+                }.getOrNull()
+
+                if (supSignIn != null && !supSignIn.isSuccessful) {
+                    val errBody = parseErrorBody(supSignIn, "")
+                    if (errBody.contains("not confirmed", ignoreCase = true) ||
+                        errBody.contains("email_not_confirmed", ignoreCase = true)
+                    ) {
+                        runCatching { backendApi.verifyAccountNow(EmailOnlyRequest(cleanEmail)) }
+                        supSignIn = runCatching {
+                            supApi.signInWithPassword(anonKey, SupabaseSignInRequest(cleanEmail, password))
+                        }.getOrNull()
+                    }
+                }
+
+                if (supSignIn != null && supSignIn.isSuccessful) {
+                    val supBody = supSignIn.body()
+                    supBody?.accessToken?.takeIf { it.isNotBlank() }?.let { supToken ->
+                        activeToken = supToken
+                    }
+                    supBody?.refreshToken?.takeIf { it.isNotBlank() }?.let { refreshTok ->
+                        db.setPref("supabase_refresh_token", refreshTok)
+                    }
+                    supBody?.user?.id?.takeIf { it.isNotBlank() }?.let { supId ->
+                        db.setPref("supabase_uid", supId)
+                        val syncResp = runCatching {
+                            backendApi.syncSupabaseUser(
+                                activeToken?.let { "Bearer $it" },
+                                SyncSupabaseUserRequest(
+                                    id = supId,
+                                    uid = supId,
+                                    email = cleanEmail,
+                                    fullName = cleanName,
+                                    phoneNumber = cleanPhone,
+                                    isVerified = true
+                                )
+                            )
+                        }.getOrNull()
+                        if (syncResp != null && syncResp.isSuccessful) {
+                            syncResp.body()?.obj("user", "data")?.str("uid", "id")?.let { syncedUid ->
+                                resolvedUid = syncedUid
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!activeToken.isNullOrBlank()) {
+                db.setPref("backend_access_token", activeToken)
+            }
+
             val profile = hydrateBackendUser(
-                uid = userObj.str("id", "uid") ?: "USR-${UUID.randomUUID().toString().take(8).uppercase()}",
-                email = emailCheck.formattedValue,
-                fallbackName = cleanName,
-                fallbackPhone = phoneCheck.formattedValue,
-                bearer = token?.let { "Bearer $it" }
+                uid = resolvedUid,
+                email = userObj.str("email") ?: cleanEmail,
+                fallbackName = userObj.str("fullName", "full_name", "name") ?: cleanName,
+                fallbackPhone = userObj.str("phoneNumber", "phone_number", "phone") ?: cleanPhone,
+                bearer = activeToken?.let { "Bearer $it" },
+                metadataBalanceHint = extractWalletBalanceFromJson(userObj)
             )
             loadUserSession(profile)
             syncCloudData()
             return@withContext Result.success(profile)
         }
 
-        val errMsg = parseJsonResponseError(
+        val rawErr = parseJsonResponseError(
             expResp,
-            "Registration error (${expResp.code()}). Add SUPABASE_URL & SUPABASE_ANON_KEY in AI Studio Secrets or sign in with Demo Credentials."
+            "Registration failed (${expResp.code()}). Please verify your details and try again."
         )
+        val lowerErr = rawErr.lowercase()
+        val friendlyErr = when {
+            (lowerErr.contains("phone") || lowerErr.contains("mobile")) &&
+                (lowerErr.contains("already") || lowerErr.contains("exist") || lowerErr.contains("linked") ||
+                    lowerErr.contains("associated") || lowerErr.contains("taken") || lowerErr.contains("use") ||
+                    lowerErr.contains("duplicate")) -> {
+                "This phone number is already associated with another account. Change to another phone number."
+            }
+            expResp.code() == 409 || lowerErr.contains("email") &&
+                (lowerErr.contains("already") || lowerErr.contains("exist") || lowerErr.contains("registered") ||
+                    lowerErr.contains("associated") || lowerErr.contains("taken") || lowerErr.contains("use") ||
+                    lowerErr.contains("duplicate")) ||
+                lowerErr.contains("user already registered") ||
+                lowerErr.contains("account already exists") -> {
+                "This email is already associated with another account. Sign in instead."
+            }
+            else -> rawErr
+        }
+        Result.failure(IllegalArgumentException(friendlyErr))
+    }
+
+    suspend fun requestPasswordResetOtp(email: String): Result<String> = withContext(Dispatchers.IO) {
+        val emailCheck = Formatters.validateEmail(email)
+        if (!emailCheck.valid) return@withContext Result.failure(IllegalArgumentException(emailCheck.error))
+        val cleanEmail = emailCheck.formattedValue
+
+        // 1. Check account existence across Turso & Supabase via backend
+        val existsResp = runCatching {
+            backendApi.checkEmailExists(EmailOnlyRequest(cleanEmail))
+        }.getOrNull()
+        if (existsResp != null && existsResp.isSuccessful) {
+            val exists = existsResp.body()?.bool("exists")
+            if (exists == false) {
+                return@withContext Result.failure(
+                    IllegalArgumentException("No account found for $cleanEmail. Please verify the email or create an account.")
+                )
+            }
+        }
+
+        // 2. Request 6-digit OTP via /api/auth/forgot-password
+        val forgotResp = runCatching {
+            backendApi.forgotPassword(ForgotPasswordRequest(email = cleanEmail))
+        }.getOrElse { ex ->
+            // Fallback to Supabase /auth/v1/recover if Express network call failed
+            val supApi = supabaseApi
+            val anonKey = SecretsConfig.supabaseAnonKey
+            if (supApi != null && anonKey != null) {
+                val supResp = runCatching {
+                    supApi.recoverPassword(anonKey, SupabaseRecoverRequest(cleanEmail))
+                }.getOrNull()
+                if (supResp != null && supResp.isSuccessful) {
+                    return@withContext Result.success(
+                        "A 6-digit verification code (OTP) has been sent to $cleanEmail. Check your inbox and spam folder."
+                    )
+                }
+            }
+            return@withContext Result.failure(
+                IllegalStateException("Unable to reach recovery service: ${ex.localizedMessage}")
+            )
+        }
+
+        if (forgotResp.isSuccessful && forgotResp.body()?.bool("success") != false) {
+            return@withContext Result.success(
+                "A 6-digit verification code (OTP) has been sent to $cleanEmail. Check your inbox and spam folder."
+            )
+        }
+
+        val errMsg = parseJsonResponseError(forgotResp, "Unable to send OTP verification code.")
+        if (forgotResp.code() == 404 || errMsg.contains("not found", ignoreCase = true) || errMsg.contains("not registered", ignoreCase = true)) {
+            return@withContext Result.failure(
+                IllegalArgumentException("No account found for $cleanEmail. Please verify the email or create an account.")
+            )
+        }
         Result.failure(IllegalArgumentException(errMsg))
     }
 
-    suspend fun resetPassword(email: String, newPassword: String): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun verifyOtpAndResetPassword(
+        email: String,
+        otpCode: String,
+        newPassword: String
+    ): Result<String> = withContext(Dispatchers.IO) {
         val emailCheck = Formatters.validateEmail(email)
         if (!emailCheck.valid) return@withContext Result.failure(IllegalArgumentException(emailCheck.error))
-
-        val supApi = supabaseApi
-        val anonKey = SecretsConfig.supabaseAnonKey
-        if (!isDemoAccount(emailCheck.formattedValue) && supApi != null && anonKey != null) {
-            val resp = runCatching {
-                supApi.recoverPassword(anonKey, SupabaseRecoverRequest(emailCheck.formattedValue))
-            }.getOrElse { ex ->
-                return@withContext Result.failure(IllegalStateException("Network error: ${ex.localizedMessage}"))
-            }
-            return@withContext if (resp.isSuccessful) {
-                Result.success(Unit)
-            } else {
-                Result.failure(IllegalArgumentException(parseJsonResponseError(resp, "Unable to send recovery email.")))
-            }
+        val cleanEmail = emailCheck.formattedValue
+        val rawOtp = otpCode.trim()
+        val cleanOtp = rawOtp.replace(Regex("[\\s-]+"), "")
+        if (cleanOtp.length < 4) {
+            return@withContext Result.failure(IllegalArgumentException("Enter the 6-digit OTP code sent to your email."))
         }
-
         if (newPassword.length < 6) {
             return@withContext Result.failure(IllegalArgumentException("New password must be at least 6 characters."))
         }
-        val updated = db.updatePasswordByEmail(emailCheck.formattedValue, newPassword)
-        if (updated) Result.success(Unit)
-        else Result.failure(IllegalArgumentException("No local demo account found. Configure Supabase Secrets for cloud password recovery."))
+
+        // 1. If 6-digit OTP & Supabase is available, verify OTP with Supabase GoTrue and update Supabase password too
+        var supabaseUpdated = false
+        val supApi = supabaseApi
+        val anonKey = SecretsConfig.supabaseAnonKey
+        if (cleanOtp.matches(Regex("^\\d{6}$")) && supApi != null && anonKey != null) {
+            val verifyResp = runCatching {
+                supApi.verifyOtp(anonKey, SupabaseVerifyOtpRequest(type = "recovery", email = cleanEmail, token = cleanOtp))
+            }.getOrNull()
+            val recoveryToken = if (verifyResp != null && verifyResp.isSuccessful) verifyResp.body()?.accessToken else null
+            if (!recoveryToken.isNullOrBlank()) {
+                val updResp = runCatching {
+                    supApi.updateUser(anonKey, "Bearer $recoveryToken", SupabaseUpdateUserRequest(newPassword))
+                }.getOrNull()
+                if (updResp != null && updResp.isSuccessful) {
+                    supabaseUpdated = true
+                }
+            }
+        }
+
+        // 2. Verify OTP and update password in Turso/Express backend
+        val resetResp = runCatching {
+            backendApi.resetPasswordWithOtp(
+                ResetPasswordOtpRequest(
+                    token = cleanOtp,
+                    code = cleanOtp,
+                    rawCode = rawOtp,
+                    password = newPassword,
+                    newPassword = newPassword,
+                    email = cleanEmail
+                )
+            )
+        }.getOrElse { ex ->
+            if (supabaseUpdated) {
+                db.updatePasswordByEmail(cleanEmail, newPassword)
+                return@withContext Result.success("Password updated successfully. You can now sign in.")
+            }
+            return@withContext Result.failure(IllegalStateException("Network error: ${ex.localizedMessage}"))
+        }
+
+        if (resetResp.isSuccessful && resetResp.body()?.bool("success") != false) {
+            db.updatePasswordByEmail(cleanEmail, newPassword)
+            val msg = resetResp.body()?.str("message")
+                ?: "Your password has been reset successfully. You can now sign in with your new password."
+            return@withContext Result.success(msg)
+        }
+
+        if (supabaseUpdated) {
+            db.updatePasswordByEmail(cleanEmail, newPassword)
+            return@withContext Result.success("Password updated successfully. You can now sign in.")
+        }
+
+        val errMsg = parseJsonResponseError(resetResp, "Invalid or expired OTP code. Please check the code or request a new one.")
+        Result.failure(IllegalArgumentException(errMsg))
     }
 
     fun signOut() {
@@ -862,7 +1130,7 @@ class SmartLinkRepository(context: Context) {
         val user = _currentUser.value ?: return@withContext Result.failure(IllegalStateException("Not signed in"))
         if (amount < 100.0) return@withContext Result.failure(IllegalArgumentException("Minimum funding amount is ₦100."))
 
-        if (isLiveSessionActive() && !isDemoAccount(user.email)) {
+        if (isLiveSessionActive()) {
             return@withContext Result.failure(
                 IllegalStateException("For live accounts, transfer to your dedicated ${getVirtualAccount(user).bankName} NUBAN (${getVirtualAccount(user).accountNumber}) and tap Refresh/Sync to verify settlement.")
             )
