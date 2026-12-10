@@ -184,6 +184,15 @@ object Formatters {
         }
     }
 
+    const val MIN_ELECTRICITY_AMOUNT = 1000.0
+
+    fun validateElectricityAmount(amount: Double): ValidationResult {
+        if (amount < MIN_ELECTRICITY_AMOUNT) {
+            return ValidationResult(false, "Minimum electricity purchase amount is ₦1,000.")
+        }
+        return ValidationResult(true, formattedValue = amount.toLong().toString())
+    }
+
     fun validateVerificationInput(type: VerificationType, input: String): ValidationResult {
         val clean = input.trim()
         return when (type) {
@@ -217,6 +226,109 @@ object Formatters {
             bitmap
         } catch (_: Exception) {
             null
+        }
+    }
+
+    data class OverlayNameParts(
+        val surname: String,
+        val firstName: String,
+        val otherName: String
+    ) {
+        val topSurnameLine: String
+            get() = surname
+
+        val givenNamesLine: String
+            get() = when {
+                firstName.isNotBlank() && otherName.isNotBlank() -> "$firstName $otherName"
+                firstName.isNotBlank() -> firstName
+                otherName.isNotBlank() -> otherName
+                else -> ""
+            }
+
+        val canonicalFullName: String
+            get() = listOf(topSurnameLine, givenNamesLine)
+                .filter { it.isNotBlank() }
+                .joinToString(" ")
+    }
+
+    fun resolveOverlayNames(
+        surname: String? = null,
+        firstName: String? = null,
+        otherName: String? = null,
+        fullName: String? = null
+    ): OverlayNameParts {
+        val ignoredPlaceholders = setOf("null", "none", "n/a", "na", "nil", "-", "--", "undefined")
+
+        fun tokenize(raw: String?): List<String> = raw
+            .orEmpty()
+            .replace(",", " ")
+            .trim()
+            .split(Regex("\\s+"))
+            .filter { token ->
+                token.isNotBlank() && token.lowercase(Locale.ROOT) !in ignoredPlaceholders
+            }
+
+        fun dedupePreserveOrder(tokens: List<String>, excludeLower: Set<String> = emptySet()): List<String> {
+            val seen = HashSet<String>(excludeLower)
+            val out = ArrayList<String>(tokens.size)
+            for (t in tokens) {
+                val key = t.lowercase(Locale.ROOT)
+                if (seen.add(key)) {
+                    out.add(t)
+                }
+            }
+            return out
+        }
+
+        val sTokens = dedupePreserveOrder(tokenize(surname))
+        val fTokens = tokenize(firstName)
+        val oTokens = tokenize(otherName)
+
+        // If surname field holds multiple words while first & other are empty, treat as full name
+        if (sTokens.size > 1 && fTokens.isEmpty() && oTokens.isEmpty()) {
+            val resolvedSurname = sTokens.first()
+            val rest = dedupePreserveOrder(sTokens.drop(1), setOf(resolvedSurname.lowercase(Locale.ROOT)))
+            return OverlayNameParts(
+                surname = resolvedSurname,
+                firstName = rest.firstOrNull().orEmpty(),
+                otherName = rest.drop(1).joinToString(" ")
+            )
+        }
+
+        if (sTokens.isNotEmpty() || fTokens.isNotEmpty() || oTokens.isNotEmpty()) {
+            val fallbackTokens = dedupePreserveOrder(tokenize(fullName))
+            val resolvedSurname = if (sTokens.isNotEmpty()) {
+                sTokens.joinToString(" ")
+            } else {
+                val givenSet = (fTokens + oTokens).map { it.lowercase(Locale.ROOT) }.toSet()
+                fallbackTokens.firstOrNull { it.lowercase(Locale.ROOT) !in givenSet }
+                    ?: fallbackTokens.firstOrNull().orEmpty()
+            }
+
+            val surnameExclude = tokenize(resolvedSurname).map { it.lowercase(Locale.ROOT) }.toSet()
+            val givenRaw = if (fTokens.isNotEmpty() || oTokens.isNotEmpty()) {
+                dedupePreserveOrder(fTokens + oTokens, surnameExclude)
+            } else {
+                dedupePreserveOrder(fallbackTokens, surnameExclude)
+            }
+
+            return OverlayNameParts(
+                surname = resolvedSurname,
+                firstName = givenRaw.firstOrNull().orEmpty(),
+                otherName = givenRaw.drop(1).joinToString(" ")
+            )
+        }
+
+        val allTokens = dedupePreserveOrder(tokenize(fullName))
+        return when (allTokens.size) {
+            0 -> OverlayNameParts("", "", "")
+            1 -> OverlayNameParts(allTokens[0], "", "")
+            2 -> OverlayNameParts(allTokens[0], allTokens[1], "")
+            else -> OverlayNameParts(
+                surname = allTokens[0],
+                firstName = allTokens[1],
+                otherName = allTokens.drop(2).joinToString(" ")
+            )
         }
     }
 }

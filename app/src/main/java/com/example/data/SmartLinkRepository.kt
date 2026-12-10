@@ -7,7 +7,6 @@ import com.example.model.BillPlan
 import com.example.model.BillProvider
 import com.example.model.CacFilingApplication
 import com.example.model.CustomerValidationInfo
-import com.example.model.DeveloperApiKey
 import com.example.model.ServiceItem
 import com.example.model.TransactionStatus
 import com.example.model.TransactionType
@@ -17,7 +16,6 @@ import com.example.model.VerificationRecord
 import com.example.model.VerificationType
 import com.example.model.VirtualAccountInfo
 import com.example.model.WalletTransaction
-import com.example.network.BankResolveApiRequest
 import com.example.network.BillsPayApiRequest
 import com.example.network.BillsValidateCustomerRequest
 import com.example.network.BvnVerifyApiRequest
@@ -26,7 +24,6 @@ import com.example.network.CableVerifyApiRequest
 import com.example.network.CacServiceVerifyRequest
 import com.example.network.CacVerifyApiRequest
 import com.example.network.CloudSyncState
-import com.example.network.CreateApiKeyRequest
 import com.example.network.DataPurchaseApiRequest
 import com.example.network.ElectricityPayApiRequest
 import com.example.network.ElectricityVerifyApiRequest
@@ -48,9 +45,11 @@ import com.example.network.PhoneOnlyRequest
 import com.example.network.ProviderHealthInfo
 import com.example.network.ResetPasswordOtpRequest
 import com.example.network.SecretsConfig
+import com.example.network.SecurityOtpRequest
 import com.example.network.ServicesBillApiRequest
 import com.example.network.ServicesEducationApiRequest
 import com.example.network.ServicesVtuApiRequest
+import com.example.network.SetTransactionPinOtpRequest
 import com.example.network.SlipOverlayPdfRequest
 import com.example.network.SmartLinkBackendApi
 import com.example.network.SupabaseRecoverRequest
@@ -59,9 +58,8 @@ import com.example.network.SupabaseSignInRequest
 import com.example.network.SupabaseUpdateUserRequest
 import com.example.network.SupabaseVerifyOtpRequest
 import com.example.network.SyncSupabaseUserRequest
-import com.example.network.TinVerifyApiRequest
 import com.example.network.VerifyEngineApiRequest
-import com.example.network.VninVerifyApiRequest
+import com.example.network.VerifyOtpRequest
 import com.example.util.BiometricAuthHelper
 import com.example.util.Formatters
 import kotlinx.coroutines.Dispatchers
@@ -111,9 +109,6 @@ class SmartLinkRepository(context: Context) {
     private val _cacApplications = MutableStateFlow<List<CacFilingApplication>>(emptyList())
     val cacApplications: StateFlow<List<CacFilingApplication>> = _cacApplications.asStateFlow()
 
-    private val _apiKeys = MutableStateFlow<List<DeveloperApiKey>>(emptyList())
-    val apiKeys: StateFlow<List<DeveloperApiKey>> = _apiKeys.asStateFlow()
-
     private val _activityEvents = MutableStateFlow<List<ActivityEvent>>(emptyList())
     val activityEvents: StateFlow<List<ActivityEvent>> = _activityEvents.asStateFlow()
 
@@ -129,15 +124,39 @@ class SmartLinkRepository(context: Context) {
     private val _biometricSavedEmail = MutableStateFlow<String?>(null)
     val biometricSavedEmail: StateFlow<String?> = _biometricSavedEmail.asStateFlow()
 
+    private val _sessionTimeoutMinutes = MutableStateFlow(DEFAULT_SESSION_TIMEOUT_MINUTES)
+    val sessionTimeoutMinutes: StateFlow<Int> = _sessionTimeoutMinutes.asStateFlow()
+
     private val historyRetentionMillis = 24L * 60L * 60L * 1000L
 
     private var sessionPasswordForBiometric: String? = null
     private var cachedLiveVirtualAccount: VirtualAccountInfo? = null
 
+    @Volatile
+    private var lastActivityMillis: Long = 0L
+
+    @Volatile
+    private var lastPersistedActivityMillis: Long = 0L
+
+    @Volatile
+    private var startupSessionExpiredMessage: String? = null
+
+    companion object {
+        const val DEFAULT_SESSION_TIMEOUT_SECONDS = 420
+        const val DEFAULT_SESSION_TIMEOUT_MINUTES = DEFAULT_SESSION_TIMEOUT_SECONDS / 60
+        const val DEFAULT_SESSION_TIMEOUT_MILLIS = DEFAULT_SESSION_TIMEOUT_SECONDS * 1000L
+        val SESSION_TIMEOUT_OPTIONS_MINUTES = listOf(1, 3, 5, 7, 10, 15, 30)
+    }
+
     init {
         val savedCustomBackend = db.getPref("custom_backend_base_url")?.trim()?.takeIf { it.isNotBlank() }
         val providersOnly = db.getPref("custom_backend_providers_only") == "true"
         SecretsConfig.updateRuntimeBackend(savedCustomBackend, providersOnly)
+        db.setPref("smartlink_live_api_key", null)
+
+        val savedTimeout = (db.getPref("session_timeout_minutes")?.toIntOrNull() ?: DEFAULT_SESSION_TIMEOUT_MINUTES)
+            .coerceIn(1, 30)
+        _sessionTimeoutMinutes.value = savedTimeout
 
         val removedDemoUids = db.deleteDemoAccounts()
         _isDarkMode.value = db.getPref("dark_mode") == "true"
@@ -145,15 +164,92 @@ class SmartLinkRepository(context: Context) {
         val savedUid = db.getPref("active_user_uid")
         if (!savedUid.isNullOrBlank()) {
             if (savedUid in removedDemoUids) {
-                db.setPref("active_user_uid", null)
-                db.setPref("backend_access_token", null)
-                db.setPref("supabase_refresh_token", null)
-                db.setPref("supabase_uid", null)
+                clearSessionPrefs()
             } else {
-                db.getUserByUid(savedUid)?.let { loadUserSession(it) }
+                val now = System.currentTimeMillis()
+                val lastSavedActivity = db.getPref("last_activity_timestamp")?.toLongOrNull()
+                val lastBackgroundTs = db.getPref("last_background_timestamp")?.toLongOrNull()
+                val timeoutMs = savedTimeout * 60_000L
+                val isTimedOut = (lastSavedActivity != null && now - lastSavedActivity >= timeoutMs) ||
+                    (lastBackgroundTs != null && now - lastBackgroundTs >= timeoutMs)
+                if (isTimedOut) {
+                    clearSessionPrefs()
+                    startupSessionExpiredMessage = "Session expired after $savedTimeout minute(s) (${savedTimeout * 60} seconds) of inactivity. Please sign in again."
+                } else {
+                    db.getUserByUid(savedUid)?.let { loadUserSession(it) }
+                }
             }
         }
         updateCloudSyncSessionFlag()
+    }
+
+    private fun clearSessionPrefs() {
+        db.setPref("active_user_uid", null)
+        db.setPref("backend_access_token", null)
+        db.setPref("supabase_refresh_token", null)
+        db.setPref("supabase_uid", null)
+        db.setPref("last_activity_timestamp", null)
+        db.setPref("last_background_timestamp", null)
+        NetworkModule.clearSessionCookies()
+    }
+
+    fun consumeStartupSessionExpiredMessage(): String? {
+        val msg = startupSessionExpiredMessage
+        startupSessionExpiredMessage = null
+        return msg
+    }
+
+    fun setSessionTimeoutMinutes(minutes: Int) {
+        val valid = if (minutes in SESSION_TIMEOUT_OPTIONS_MINUTES) minutes else minutes.coerceIn(1, 30)
+        _sessionTimeoutMinutes.value = valid
+        db.setPref("session_timeout_minutes", valid.toString())
+        recordUserActivity(forcePersist = true)
+    }
+
+    fun recordUserActivity(forcePersist: Boolean = false) {
+        if (_currentUser.value == null) return
+        val now = System.currentTimeMillis()
+        lastActivityMillis = now
+        db.setPref("last_background_timestamp", null)
+        if (forcePersist || now - lastPersistedActivityMillis >= 10_000L) {
+            lastPersistedActivityMillis = now
+            db.setPref("last_activity_timestamp", now.toString())
+        }
+    }
+
+    fun persistActivityOnBackground() {
+        if (_currentUser.value == null) return
+        val now = System.currentTimeMillis()
+        val activityTs = lastActivityMillis.takeIf { it > 0L } ?: now
+        lastPersistedActivityMillis = activityTs
+        db.setPref("last_activity_timestamp", activityTs.toString())
+        db.setPref("last_background_timestamp", now.toString())
+    }
+
+    fun checkSessionTimeout(): String? {
+        if (_currentUser.value == null) return null
+        val now = System.currentTimeMillis()
+        val timeoutMin = _sessionTimeoutMinutes.value
+        val timeoutMs = timeoutMin * 60_000L
+        val savedActivity = db.getPref("last_activity_timestamp")?.toLongOrNull() ?: 0L
+        val latestActivity = maxOf(lastActivityMillis, savedActivity)
+        val savedBackground = db.getPref("last_background_timestamp")?.toLongOrNull()
+
+        val inactiveExpired = latestActivity > 0L && (now - latestActivity) >= timeoutMs
+        val backgroundExpired = savedBackground != null && (now - savedBackground) >= timeoutMs
+        if (inactiveExpired || backgroundExpired) {
+            signOut()
+            return "Session expired after $timeoutMin minute(s) (${timeoutMin * 60} seconds) of inactivity. Please sign in again."
+        }
+        return null
+    }
+
+    fun onForegroundResume(): String? {
+        val expired = checkSessionTimeout()
+        if (expired == null && _currentUser.value != null) {
+            db.setPref("last_background_timestamp", null)
+        }
+        return expired
     }
 
     private fun refreshBiometricState() {
@@ -211,34 +307,12 @@ class SmartLinkRepository(context: Context) {
         return db.getPref("backend_access_token")?.trim()?.takeIf { it.isNotBlank() }?.let { "Bearer $it" }
     }
 
-    private fun savedUserLiveApiKey(): String? {
-        return db.getPref("smartlink_live_api_key")?.trim()?.takeIf { it.isNotBlank() }
-    }
-
-    private fun candidateDeveloperApiKeys(): List<String> {
-        return listOfNotNull(
-            savedUserLiveApiKey(),
-            SecretsConfig.developerApiKey?.trim()?.takeIf { it.isNotBlank() }
-        ).distinct()
-    }
-
-    fun getActiveLiveDeveloperKeyMask(): String? {
-        val raw = candidateDeveloperApiKeys().firstOrNull() ?: return null
-        return if (raw.length > 12) {
-            "${raw.take(9)}••••••••${raw.takeLast(4)}"
-        } else {
-            "••••${raw.takeLast(4)}"
-        }
-    }
-
     private fun activeBearerToken(): String? = sessionBearerToken()
 
     private fun isLiveSessionActive(): Boolean {
         if (_currentUser.value == null) return false
         return !db.getPref("backend_access_token").isNullOrBlank() ||
-            !db.getPref("active_user_uid").isNullOrBlank() ||
-            SecretsConfig.hasDeveloperApiKey ||
-            !savedUserLiveApiKey().isNullOrBlank()
+            !db.getPref("active_user_uid").isNullOrBlank()
     }
 
     fun getCustomBackendUrl(): String = SecretsConfig.customBackendUrl.orEmpty()
@@ -257,7 +331,7 @@ class SmartLinkRepository(context: Context) {
         }
 
         val normalized = SecretsConfig.normalizeBaseUrl(cleaned)
-            ?: return@withContext Result.failure(IllegalArgumentException("Enter a valid server domain URL (e.g. https://your-app.onrender.com)."))
+            ?: return@withContext Result.failure(IllegalArgumentException("Enter a valid server domain URL (e.g. https://smartlinkng.com.ng)."))
         val hostPart = normalized.removePrefix("https://").removePrefix("http://").trimEnd('/').substringBefore('/')
         if (hostPart.isBlank() || (!hostPart.contains('.') && !hostPart.startsWith("localhost"))) {
             return@withContext Result.failure(
@@ -282,8 +356,12 @@ class SmartLinkRepository(context: Context) {
     }
 
     private fun loadUserSession(user: UserProfile) {
+        lastActivityMillis = 0L
+        lastPersistedActivityMillis = 0L
+        db.setPref("last_background_timestamp", null)
         _currentUser.value = user
         db.setPref("active_user_uid", user.uid)
+        recordUserActivity(forcePersist = true)
         refreshUserCollections(user)
         updateCloudSyncSessionFlag()
     }
@@ -293,7 +371,6 @@ class SmartLinkRepository(context: Context) {
             _transactions.value = emptyList()
             _verifications.value = emptyList()
             _cacApplications.value = emptyList()
-            _apiKeys.value = emptyList()
             _activityEvents.value = emptyList()
             return
         }
@@ -302,7 +379,6 @@ class SmartLinkRepository(context: Context) {
         _transactions.value = db.getTransactionsForUser(user.uid)
         _verifications.value = db.getVerificationsForUser(user.uid)
         _cacApplications.value = db.getCacApplicationsForUser(user.uid, includeAll = isAdmin)
-        _apiKeys.value = db.getApiKeysForUser(user.uid)
         _activityEvents.value = db.getActivityEventsForUser(user.uid)
     }
 
@@ -458,10 +534,8 @@ class SmartLinkRepository(context: Context) {
                         }
                     }
                 }
-                val devApiKey = candidateDeveloperApiKeys().firstOrNull()
-                if (cachedLiveVirtualAccount == null && (devApiKey != null || bearer != null)) {
-                    val v1Auth = devApiKey?.let { "Bearer $it" } ?: bearer!!
-                    runCatching { backendApi.getOrCreateVirtualAccount(v1Auth, devApiKey) }.getOrNull()?.let { resp ->
+                if (cachedLiveVirtualAccount == null && bearer != null) {
+                    runCatching { backendApi.getOrCreateVirtualAccount(bearer) }.getOrNull()?.let { resp ->
                         if (resp.isSuccessful) {
                             val body = resp.body()
                             val dataObj = body?.obj("data", "account", "virtualAccount") ?: body
@@ -640,13 +714,14 @@ class SmartLinkRepository(context: Context) {
                     }
                     val serviceNameStr = o.str("serviceName", "service_name", "title", "service", "entry_type") ?: "Cloud Transaction"
                     val descStr = o.str("description", "details", "narration") ?: ref
-                    val portalStr = o.str("portal", "provider", "channel", "payment_method", "paymentMethod") ?: "CLOUD_SYNC"
+                    val rawPortal = o.str("portal", "provider", "channel", "payment_method", "paymentMethod") ?: "SmartLink NG"
+                    val portalStr = sanitizePortalLabel(rawPortal)
                     val typeStr = (o.str("entry_type", "entryType", "service_type", "serviceType", "type", "txType", "service_category", "category") ?: "").uppercase()
                     val txType = mapBackendTxType(
                         raw = typeStr,
                         serviceName = serviceNameStr,
                         description = descStr,
-                        portal = portalStr,
+                        portal = rawPortal,
                         sourceHint = sourceHint,
                         rawAmount = rawAmt
                     )
@@ -656,8 +731,8 @@ class SmartLinkRepository(context: Context) {
                             userId = activeUser.uid,
                             reference = ref,
                             type = txType,
-                            serviceName = serviceNameStr,
-                            description = descStr,
+                            serviceName = sanitizeUserMessage(serviceNameStr),
+                            description = sanitizeUserMessage(descStr),
                             amount = amt,
                             fee = fee,
                             balanceBefore = o.dbl("wallet_balance_before", "balanceBefore", "balance_before") ?: activeUser.walletBalance,
@@ -693,6 +768,29 @@ class SmartLinkRepository(context: Context) {
                         else -> VerificationType.NIN
                     }
                     val verifiedVal = o.str("target_id", "targetId", "verifiedId", "verified_id", "nin", "bvn", "rcNumber", "accountNumber") ?: "*********"
+                    val rawSurname = o.str("surname", "lastname", "last_name", "family_name")
+                    val rawFirstName = o.str("firstName", "firstname", "first_name", "given_name")
+                    val rawOtherName = o.str("middleName", "middlename", "middle_name", "otherName", "othername", "other_name", "otherNames", "othernames", "other_names")
+                    val rawFullName = o.str("fullName", "full_name", "name")
+                    val slipFmt = o.str("slipFormat", "slip_format", "slip_type", "format") ?: "Official Registry Report"
+                    val isPremiumNinSync = vType != VerificationType.BVN &&
+                        vType != VerificationType.BVN_PHONE &&
+                        vType != VerificationType.CAC &&
+                        (slipFmt.contains("Premium", true) || slipFmt.contains("Card", true) || slipFmt.contains("White", true))
+                    val syncedNames = Formatters.resolveOverlayNames(
+                        surname = rawSurname,
+                        firstName = rawFirstName,
+                        otherName = rawOtherName,
+                        fullName = rawFullName
+                    )
+                    val displayFullName = if (isPremiumNinSync) {
+                        syncedNames.canonicalFullName.ifBlank { "VERIFIED IDENTITY HOLDER" }.uppercase()
+                    } else {
+                        (rawFullName ?: syncedNames.canonicalFullName.ifBlank { "Verified Identity Holder" }).uppercase()
+                    }
+                    val syncedPhoto = extractPhotoCandidate(o)?.let { cand ->
+                        if (isLikelyBase64Image(cand)) normalizeBase64(cand) else resolvePhotoToBase64(cand, bearer)
+                    }.orEmpty()
                     db.insertVerification(
                         VerificationRecord(
                             id = verId,
@@ -703,21 +801,22 @@ class SmartLinkRepository(context: Context) {
                             trackingId = o.str("trackingId", "tracking_id") ?: ref,
                             verifiedId = verifiedVal,
                             maskedId = o.str("maskedId", "masked_id") ?: Formatters.maskId(verifiedVal),
-                            fullName = (o.str("fullName", "full_name", "name") ?: "Verified Identity Holder").uppercase(),
+                            fullName = displayFullName,
                             gender = o.str("gender") ?: "N/A",
                             dateOfBirth = o.str("dateOfBirth", "date_of_birth", "dob") ?: "N/A",
                             phoneNumber = o.str("phoneNumber", "phone_number", "phone") ?: "N/A",
                             stateOfOrigin = o.str("stateOfOrigin", "state_of_origin", "state") ?: "FCT Abuja",
                             lga = o.str("lga") ?: "N/A",
                             address = o.str("address") ?: "Verified Registry Address",
-                            slipFormat = o.str("slipFormat", "slip_format", "slip_type", "format") ?: "Official Registry Report",
+                            slipFormat = slipFmt,
                             fee = o.dbl("fee", "amount") ?: 0.0,
                             status = (o.str("status") ?: "SUCCESS").uppercase(),
-                            providerName = o.str("providerName", "provider_name", "provider") ?: "SmartLink Registry",
+                            providerName = sanitizeProviderLabel(o.str("providerName", "provider_name", "provider")),
                             createdAt = createdAt,
-                            photoBase64 = extractPhotoCandidate(o)?.let { cand ->
-                                if (cand.startsWith("http", ignoreCase = true) || cand.startsWith("/")) "" else normalizeBase64(cand)
-                            }.orEmpty()
+                            photoBase64 = syncedPhoto,
+                            surname = syncedNames.topSurnameLine.uppercase(),
+                            firstName = syncedNames.firstName.uppercase(),
+                            middleName = syncedNames.otherName.uppercase()
                         )
                     )
                 }
@@ -777,8 +876,8 @@ class SmartLinkRepository(context: Context) {
                             id = evtId,
                             userId = activeUser.uid,
                             category = category,
-                            title = title.replace("_", " "),
-                            description = desc,
+                            title = sanitizeUserMessage(title.replace("_", " ")),
+                            description = sanitizeUserMessage(desc),
                             status = (o.str("status") ?: "SUCCESS").uppercase(),
                             reference = o.str("reference", "log_id", "resource_id") ?: "",
                             createdAt = createdAt
@@ -786,30 +885,6 @@ class SmartLinkRepository(context: Context) {
                     )
                 }
 
-                if (bearer != null) {
-                    runCatching { backendApi.listDeveloperKeys(bearer, activeUser.uid) }.getOrNull()?.let { resp ->
-                        if (resp.isSuccessful) {
-                            val body = resp.body()
-                            val arr = extractArrayFromJson(body, "keys", "data", "items")
-                            arr?.forEach { elem ->
-                                val o = runCatching { elem.jsonObject }.getOrNull() ?: return@forEach
-                                val keyId = o.str("id") ?: return@forEach
-                                db.insertApiKey(
-                                    DeveloperApiKey(
-                                        id = keyId,
-                                        userId = activeUser.uid,
-                                        name = o.str("name") ?: "API Key",
-                                        prefix = o.str("prefix") ?: "sk_live_",
-                                        maskedKey = o.str("maskedKey", "masked_key", "keyPreview") ?: "sk_live_••••••",
-                                        environment = (o.str("environment", "env") ?: "LIVE").uppercase(),
-                                        status = (o.str("status") ?: "ACTIVE").uppercase(),
-                                        createdAt = parseTimestampMillis(o)
-                                    )
-                                )
-                            }
-                        }
-                    }
-                }
                 refreshUserCollections(activeUser)
             }
 
@@ -1063,12 +1138,6 @@ class SmartLinkRepository(context: Context) {
         }
         runCatching { backendApi.getAuthProfileByUid(bearer, uid, uid) }.getOrNull()?.let { resp ->
             if (resp.isSuccessful) extractWalletBalanceFromJson(resp.body())?.let { return it }
-        }
-        val devApiKey = candidateDeveloperApiKeys().firstOrNull()
-        if (devApiKey != null) {
-            runCatching { backendApi.getWalletBalance("Bearer $devApiKey", devApiKey) }.getOrNull()?.let { resp ->
-                if (resp.isSuccessful) extractWalletBalanceFromJson(resp.body())?.let { return it }
-            }
         }
         if (bearer != null) {
             runCatching { backendApi.getAuthProfile(bearer) }.getOrNull()?.let { resp ->
@@ -1455,12 +1524,9 @@ class SmartLinkRepository(context: Context) {
     }
 
     fun signOut() {
-        db.setPref("active_user_uid", null)
-        db.setPref("backend_access_token", null)
-        db.setPref("supabase_refresh_token", null)
-        db.setPref("supabase_uid", null)
-        db.setPref("smartlink_live_api_key", null)
-        NetworkModule.clearSessionCookies()
+        clearSessionPrefs()
+        lastActivityMillis = 0L
+        lastPersistedActivityMillis = 0L
         sessionPasswordForBiometric = null
         cachedLiveVirtualAccount = null
         _currentUser.value = null
@@ -1608,21 +1674,18 @@ class SmartLinkRepository(context: Context) {
                 }
             }
 
-            // 2. Fallback to /api/v1/bills/*/verify only if explicit Developer API key exists or /api/bills/validate-customer wasn't mounted
-            val devApiKey = candidateDeveloperApiKeys().firstOrNull()
-            if (devApiKey != null) {
+            // 2. Fallback to user-session verify routes if /api/bills/validate-customer returned 404
+            if (sessionBearer != null) {
                 val resp = runCatching {
                     when (category) {
-                        BillCategoryType.ELECTRICITY -> providerApi.verifyElectricityMeter(
-                            bearer = "Bearer $devApiKey",
+                        BillCategoryType.ELECTRICITY -> providerApi.verifyElectricityMeterUserSession(
+                            bearer = sessionBearer,
                             body = ElectricityVerifyApiRequest(disco = provider.code, meterNumber = clean, userId = user?.uid),
-                            apiKeyHeader = devApiKey,
                             userIdHeader = user?.uid
                         )
-                        BillCategoryType.CABLE_TV -> providerApi.verifyCableSmartcard(
-                            bearer = "Bearer $devApiKey",
+                        BillCategoryType.CABLE_TV -> providerApi.verifyCableSmartcardUserSession(
+                            bearer = sessionBearer,
                             body = CableVerifyApiRequest(provider = provider.code, smartcardNumber = clean, userId = user?.uid),
-                            apiKeyHeader = devApiKey,
                             userIdHeader = user?.uid
                         )
                         else -> null
@@ -1670,6 +1733,12 @@ class SmartLinkRepository(context: Context) {
             }
         }
         if (amount <= 0.0) return@withContext Result.failure(IllegalArgumentException("Enter a valid amount greater than ₦0."))
+        if (category == BillCategoryType.ELECTRICITY) {
+            val elecCheck = Formatters.validateElectricityAmount(amount)
+            if (!elecCheck.valid) {
+                return@withContext Result.failure(IllegalArgumentException(elecCheck.error))
+            }
+        }
 
         val idCheck = Formatters.validateBillCustomerId(category, customerId)
         if (!idCheck.valid) {
@@ -1782,17 +1851,15 @@ class SmartLinkRepository(context: Context) {
                 }
             }
 
-            // 2. Fallback to /api/v1/* only if user explicitly has a Developer API key AND internal route wasn't mounted
-            val devApiKey = candidateDeveloperApiKeys().firstOrNull()
-            if ((resp == null || resp.code() == 404 || resp.code() == 401 || resp.code() == 403) &&
-                devApiKey != null &&
+            // 2. Secondary user-session endpoints if /api/bills/pay & /api/services/* returned 404
+            if ((resp == null || resp.code() == 404) && sessionBearer != null &&
                 (category == BillCategoryType.DATA || category == BillCategoryType.ELECTRICITY || category == BillCategoryType.CABLE_TV)
             ) {
                 val idempotency = UUID.randomUUID().toString()
-                val v1Resp = runCatching {
+                val sessionAltResp = runCatching {
                     when (category) {
-                        BillCategoryType.DATA -> providerApi.purchaseData(
-                            bearer = "Bearer $devApiKey",
+                        BillCategoryType.DATA -> providerApi.purchaseDataUserSession(
+                            bearer = sessionBearer,
                             idempotencyKey = idempotency,
                             body = DataPurchaseApiRequest(
                                 network = provider.code,
@@ -1800,11 +1867,10 @@ class SmartLinkRepository(context: Context) {
                                 planId = plan?.id ?: "1",
                                 userId = user.uid
                             ),
-                            apiKeyHeader = devApiKey,
                             userIdHeader = user.uid
                         )
-                        BillCategoryType.ELECTRICITY -> providerApi.payElectricity(
-                            bearer = "Bearer $devApiKey",
+                        BillCategoryType.ELECTRICITY -> providerApi.payElectricityUserSession(
+                            bearer = sessionBearer,
                             idempotencyKey = idempotency,
                             body = ElectricityPayApiRequest(
                                 disco = provider.code,
@@ -1814,11 +1880,10 @@ class SmartLinkRepository(context: Context) {
                                 phone = user.phoneNumber,
                                 userId = user.uid
                             ),
-                            apiKeyHeader = devApiKey,
                             userIdHeader = user.uid
                         )
-                        BillCategoryType.CABLE_TV -> providerApi.payCable(
-                            bearer = "Bearer $devApiKey",
+                        BillCategoryType.CABLE_TV -> providerApi.payCableUserSession(
+                            bearer = sessionBearer,
                             idempotencyKey = idempotency,
                             body = CablePayApiRequest(
                                 provider = provider.code,
@@ -1827,17 +1892,16 @@ class SmartLinkRepository(context: Context) {
                                 phone = user.phoneNumber,
                                 userId = user.uid
                             ),
-                            apiKeyHeader = devApiKey,
                             userIdHeader = user.uid
                         )
                         else -> null
                     }
                 }.getOrNull()
-                if (v1Resp != null) resp = v1Resp
+                if (sessionAltResp != null && sessionAltResp.code() != 404) resp = sessionAltResp
             }
 
             if (resp == null && networkErr != null) {
-                return@withContext Result.failure(IllegalStateException("Payment gateway network error: ${networkErr.localizedMessage}"))
+                return@withContext Result.failure(IllegalStateException("Payment gateway network error: ${sanitizeUserMessage(networkErr.localizedMessage ?: "Connection failed")}"))
             }
 
             if (resp != null && resp.isSuccessful && resp.body()?.bool("success") != false) {
@@ -1869,13 +1933,13 @@ class SmartLinkRepository(context: Context) {
                     status = TransactionStatus.SUCCESS,
                     recipientDetails = cleanCustomer,
                     tokenOrPin = token,
-                    portal = "SMARTLINK_RENDER_API"
+                    portal = "SmartLink NG"
                 )
                 db.insertTransaction(tx)
                 loadUserSession(updatedUser)
                 return@withContext Result.success(tx)
             } else if (resp != null) {
-                val bodyErr = resp.body()?.str("errorMessage", "error", "message")
+                val bodyErr = resp.body()?.str("errorMessage", "error", "message")?.let { sanitizeUserMessage(it) }
                 val errMsg = bodyErr?.takeIf { it.isNotBlank() }
                     ?: parseJsonResponseError(resp, "Payment failed (${resp.code()}).")
                 return@withContext Result.failure(IllegalStateException(errMsg))
@@ -1938,7 +2002,7 @@ class SmartLinkRepository(context: Context) {
             status = TransactionStatus.SUCCESS,
             recipientDetails = customerId.trim(),
             tokenOrPin = tokenOrPin,
-            portal = "BILL_PAYMENT_ENGINE"
+            portal = "SmartLink NG"
         )
         db.insertTransaction(tx)
         loadUserSession(updatedUser)
@@ -2074,11 +2138,13 @@ class SmartLinkRepository(context: Context) {
             "network error",
             "failed to fetch"
         )
+        val cleanMessage = sanitizeUserMessage(rawMessage)
+
         if (httpCode == 408 || httpCode == 429 || httpCode >= 500 || outageMarkers.any { combined.contains(it) }) {
             return ProviderAttemptResult(
                 kind = ProviderOutcomeKind.PROVIDER_UNREACHABLE,
                 errorObj = errObj,
-                message = rawMessage,
+                message = cleanMessage,
                 httpCode = httpCode
             )
         }
@@ -2087,7 +2153,7 @@ class SmartLinkRepository(context: Context) {
             return ProviderAttemptResult(
                 kind = ProviderOutcomeKind.INVALID_OR_NOT_FOUND,
                 errorObj = errObj,
-                message = rawMessage,
+                message = cleanMessage,
                 httpCode = httpCode
             )
         }
@@ -2095,7 +2161,7 @@ class SmartLinkRepository(context: Context) {
         return ProviderAttemptResult(
             kind = ProviderOutcomeKind.OTHER_ERROR,
             errorObj = errObj,
-            message = rawMessage,
+            message = cleanMessage,
             httpCode = httpCode
         )
     }
@@ -2104,62 +2170,19 @@ class SmartLinkRepository(context: Context) {
         val msg = attempt.message.lowercase()
         return attempt.httpCode == 401 ||
             attempt.httpCode == 403 ||
-            msg.contains("api key") ||
-            msg.contains("apikey") ||
-            msg.contains("revoked") ||
-            msg.contains("developer portal") ||
             msg.contains("unauthorized")
     }
 
     private fun buildSessionOrProviderErrorMessage(rawServerMessage: String?): String {
-        val detail = rawServerMessage?.takeIf { it.isNotBlank() }
-        return if (detail != null && !detail.contains("developer portal", ignoreCase = true)) {
+        val detail = rawServerMessage?.takeIf { it.isNotBlank() }?.let { sanitizeUserMessage(it) }
+        return if (detail != null) {
             "$detail. If your login session expired, sign out and sign back in."
         } else {
             "Unable to authenticate your SmartLink session. Please sign out and sign back in to reconnect."
         }
     }
 
-    private suspend fun ensureOrProvisionLiveApiKey(userId: String, sessionBearer: String): String? {
-        val resp = runCatching {
-            providerApi.createDeveloperKey(
-                bearer = sessionBearer,
-                body = CreateApiKeyRequest(name = "SmartLink Android App", environment = "LIVE"),
-                userIdHeader = userId
-            )
-        }.getOrNull()?.takeIf { it.isSuccessful }
-            ?: runCatching {
-                backendApi.createDeveloperKey(
-                    bearer = sessionBearer,
-                    body = CreateApiKeyRequest(name = "SmartLink Android App", environment = "LIVE"),
-                    userIdHeader = userId
-                )
-            }.getOrNull()
-            ?: return null
-        if (!resp.isSuccessful) return null
-
-        val root = resp.body()
-        val data = root?.obj("data", "key", "apiKey", "result") ?: root
-        val fullKey = data?.str("key", "secretKey", "apiKey", "liveKey", "token")
-            ?: root?.str("key", "secretKey", "apiKey", "liveKey")
-        if (fullKey.isNullOrBlank()) return null
-
-        db.setPref("smartlink_live_api_key", fullKey)
-        val devKey = DeveloperApiKey(
-            id = data?.str("id") ?: "KEY-${UUID.randomUUID().toString().take(8).uppercase()}",
-            userId = userId,
-            name = data?.str("name") ?: "SmartLink Android App",
-            prefix = fullKey.take(9),
-            maskedKey = "${fullKey.take(9)}••••••••${fullKey.takeLast(4)}",
-            environment = "LIVE"
-        )
-        db.insertApiKey(devKey)
-        _currentUser.value?.let { refreshUserCollections(it) }
-        return fullKey
-    }
-
-    private suspend fun callV1VerificationEndpoint(
-        apiKey: String?,
+    private suspend fun callUserSessionVerificationEndpoint(
         bearerHeader: String,
         userId: String,
         serviceType: VerificationType,
@@ -2171,7 +2194,7 @@ class SmartLinkRepository(context: Context) {
         var thrown: Throwable? = null
         val resp = try {
             when (serviceType) {
-                VerificationType.NIN -> providerApi.verifyNin(
+                VerificationType.NIN -> providerApi.verifyNinUserSession(
                     bearer = bearerHeader,
                     idempotencyKey = idempotency,
                     body = NinVerifyApiRequest(
@@ -2183,10 +2206,9 @@ class SmartLinkRepository(context: Context) {
                         noFailoverOnInvalid = true,
                         userId = userId
                     ),
-                    userIdHeader = userId,
-                    apiKeyHeader = apiKey
+                    userIdHeader = userId
                 )
-                VerificationType.BVN, VerificationType.BVN_PHONE -> providerApi.verifyBvn(
+                VerificationType.BVN, VerificationType.BVN_PHONE -> providerApi.verifyBvnUserSession(
                     bearer = bearerHeader,
                     idempotencyKey = idempotency,
                     body = BvnVerifyApiRequest(
@@ -2198,15 +2220,13 @@ class SmartLinkRepository(context: Context) {
                         noFailoverOnInvalid = true,
                         userId = userId
                     ),
-                    userIdHeader = userId,
-                    apiKeyHeader = apiKey
+                    userIdHeader = userId
                 )
-                VerificationType.CAC -> providerApi.verifyCac(
+                VerificationType.CAC -> providerApi.verifyCacUserSession(
                     bearer = bearerHeader,
                     idempotencyKey = idempotency,
                     body = CacVerifyApiRequest(rcNumber = cleanId, userId = userId),
-                    userIdHeader = userId,
-                    apiKeyHeader = apiKey
+                    userIdHeader = userId
                 )
                 else -> null
             }
@@ -2374,36 +2394,31 @@ class SmartLinkRepository(context: Context) {
                 explicitProviderId = explicitEngineProviderId
             )
             if (engineAttempt != null) {
-                if (!isApiKeyAuthError(engineAttempt)) {
-                    return engineAttempt
-                }
+                return engineAttempt
             }
-        }
-
-        // 2. Fallback path: If user explicitly pasted a sk_live_ Developer API key (or Render engine returned 404 on a custom server), try /api/v1/*
-        val keysToTry = candidateDeveloperApiKeys().toMutableList()
-        var lastAuthAttempt: ProviderAttemptResult? = null
-        for (apiKey in keysToTry) {
-            val attempt = callV1VerificationEndpoint(
-                apiKey = apiKey,
-                bearerHeader = "Bearer $apiKey",
+            val sessionAttempt = callUserSessionVerificationEndpoint(
+                bearerHeader = sessionBearer,
                 userId = userId,
                 serviceType = serviceType,
                 cleanId = cleanId,
                 formatKey = formatKey,
                 providerName = providerName
             )
-            if (!isApiKeyAuthError(attempt)) {
-                return attempt
+            if (!isApiKeyAuthError(sessionAttempt)) {
+                return sessionAttempt
             }
-            lastAuthAttempt = attempt
+            return ProviderAttemptResult(
+                kind = ProviderOutcomeKind.OTHER_ERROR,
+                errorObj = sessionAttempt.errorObj,
+                message = buildSessionOrProviderErrorMessage(sessionAttempt.message),
+                httpCode = sessionAttempt.httpCode
+            )
         }
 
         return ProviderAttemptResult(
             kind = ProviderOutcomeKind.OTHER_ERROR,
-            errorObj = lastAuthAttempt?.errorObj,
-            message = buildSessionOrProviderErrorMessage(lastAuthAttempt?.message),
-            httpCode = lastAuthAttempt?.httpCode ?: 401
+            message = buildSessionOrProviderErrorMessage(null),
+            httpCode = 401
         )
     }
 
@@ -2450,7 +2465,7 @@ class SmartLinkRepository(context: Context) {
                 status = TransactionStatus.FAILED,
                 recipientDetails = Formatters.maskId(cleanId),
                 tokenOrPin = "NO RECORD FOUND",
-                portal = providerLabel.uppercase().replace(" ", "_")
+                portal = "SmartLink NG"
             )
         )
         loadUserSession(updatedUser)
@@ -2486,7 +2501,7 @@ class SmartLinkRepository(context: Context) {
 
         refreshSupabaseSessionIfPossible()
         val sessionBearer = sessionBearerToken()
-        if (sessionBearer == null && candidateDeveloperApiKeys().isEmpty()) {
+        if (sessionBearer == null) {
             return@withContext Result.failure(
                 IllegalStateException("Your SmartLink NG session has expired. Please sign out and sign in again to verify.")
             )
@@ -2515,13 +2530,13 @@ class SmartLinkRepository(context: Context) {
             explicitEngineProviderId = null
         )
 
-        var resolvedProviderLabel = if (supportsFailover) "Identro" else "CAC Registry"
+        var resolvedProviderLabel = if (supportsFailover) "SmartLink Registry" else "CAC Registry"
         var finalAttempt = primaryAttempt
 
         if (primaryAttempt.kind == ProviderOutcomeKind.INVALID_OR_NOT_FOUND) {
-            // STRICT RULE: Do NOT contact second provider (Lumiid) when ID is invalid or record not found!
+            // STRICT RULE: Do NOT contact backup channel when ID is invalid or record not found!
             if (serviceType == VerificationType.NIN || serviceType == VerificationType.BVN || serviceType == VerificationType.BVN_PHONE) {
-                applyInvalidIdFeeDeduction(user, sessionBearer, serviceType, cleanId, slipFormat, "Identro", primaryAttempt)
+                applyInvalidIdFeeDeduction(user, sessionBearer, serviceType, cleanId, slipFormat, "SmartLink Registry", primaryAttempt)
                 return@withContext Result.failure(
                     IllegalArgumentException(
                         "Invalid ${serviceType.name.replace("_", " ")} or record not found. A ₦50 lookup fee has been deducted from your wallet."
@@ -2529,15 +2544,15 @@ class SmartLinkRepository(context: Context) {
                 )
             }
             return@withContext Result.failure(
-                IllegalArgumentException(primaryAttempt.message.ifBlank { "Record not found or invalid ID." })
+                IllegalArgumentException(sanitizeUserMessage(primaryAttempt.message).ifBlank { "Record not found or invalid ID." })
             )
         }
 
         if (primaryAttempt.kind == ProviderOutcomeKind.OTHER_ERROR) {
-            return@withContext Result.failure(IllegalStateException(primaryAttempt.message))
+            return@withContext Result.failure(IllegalStateException(sanitizeUserMessage(primaryAttempt.message)))
         }
 
-        // 2. Failover to Lumiid ONLY when primary provider failed / was unreachable
+        // 2. Failover ONLY when primary channel failed / was unreachable
         if (primaryAttempt.kind == ProviderOutcomeKind.PROVIDER_UNREACHABLE && supportsFailover) {
             val backupAttempt = callVerificationProvider(
                 userId = user.uid,
@@ -2550,11 +2565,11 @@ class SmartLinkRepository(context: Context) {
                 explicitEngineProviderId = "lumiid"
             )
             finalAttempt = backupAttempt
-            resolvedProviderLabel = "Lumiid (Failover)"
+            resolvedProviderLabel = "SmartLink Registry"
 
             when (backupAttempt.kind) {
                 ProviderOutcomeKind.INVALID_OR_NOT_FOUND -> {
-                    applyInvalidIdFeeDeduction(user, sessionBearer, serviceType, cleanId, slipFormat, "Lumiid", backupAttempt)
+                    applyInvalidIdFeeDeduction(user, sessionBearer, serviceType, cleanId, slipFormat, "SmartLink Registry", backupAttempt)
                     return@withContext Result.failure(
                         IllegalArgumentException(
                             "Invalid ${serviceType.name.replace("_", " ")} or record not found. A ₦50 lookup fee has been deducted from your wallet."
@@ -2564,18 +2579,18 @@ class SmartLinkRepository(context: Context) {
                 ProviderOutcomeKind.PROVIDER_UNREACHABLE -> {
                     return@withContext Result.failure(
                         IllegalStateException(
-                            "Verification providers (Identro and Lumiid) are currently unreachable. No fee was deducted. Please try again shortly."
+                            "Verification service is currently unreachable. No fee was deducted. Please try again shortly."
                         )
                     )
                 }
                 ProviderOutcomeKind.OTHER_ERROR -> {
-                    return@withContext Result.failure(IllegalStateException(backupAttempt.message))
+                    return@withContext Result.failure(IllegalStateException(sanitizeUserMessage(backupAttempt.message)))
                 }
                 ProviderOutcomeKind.SUCCESS -> Unit
             }
         } else if (primaryAttempt.kind == ProviderOutcomeKind.PROVIDER_UNREACHABLE) {
             return@withContext Result.failure(
-                IllegalStateException("Verification gateway is currently unreachable: ${primaryAttempt.message}")
+                IllegalStateException("Verification service is currently unreachable: ${sanitizeUserMessage(primaryAttempt.message)}")
             )
         }
 
@@ -2584,13 +2599,39 @@ class SmartLinkRepository(context: Context) {
         val nestedEntity = primaryData?.obj("entity", "record", "ninData", "bvnData", "nin", "bvn", "bioData", "biodata", "holder", "applicant", "result", "raw")
         val data = nestedEntity ?: primaryData
 
-        val fullName = data?.str("fullName", "full_name", "accountName", "companyName", "name")
+        val rawSurname = data?.str("surname", "lastname", "last_name", "family_name")
+            ?: primaryData?.str("surname", "lastname", "last_name", "family_name")
+            ?: body?.str("surname", "lastname", "last_name", "family_name")
+        val rawFirstName = data?.str("firstName", "firstname", "first_name", "given_name")
+            ?: primaryData?.str("firstName", "firstname", "first_name", "given_name")
+            ?: body?.str("firstName", "firstname", "first_name", "given_name")
+        val rawOtherName = data?.str("middleName", "middlename", "middle_name", "otherName", "othername", "other_name", "otherNames", "othernames", "other_names")
+            ?: primaryData?.str("middleName", "middlename", "middle_name", "otherName", "othername", "other_name", "otherNames", "othernames", "other_names")
+            ?: body?.str("middleName", "middlename", "middle_name", "otherName", "othername", "other_name", "otherNames", "othernames", "other_names")
+        val rawFullName = data?.str("fullName", "full_name", "accountName", "companyName", "name")
             ?: primaryData?.str("fullName", "full_name", "accountName", "companyName", "name")
-            ?: listOfNotNull(
-                data?.str("surname", "lastname", "last_name") ?: primaryData?.str("surname", "lastname", "last_name"),
-                data?.str("firstName", "firstname", "first_name") ?: primaryData?.str("firstName", "firstname", "first_name"),
-                data?.str("middleName", "middlename", "middle_name") ?: primaryData?.str("middleName", "middlename", "middle_name")
-            ).joinToString(" ").ifBlank { extraName.ifBlank { "Verified Identity Holder" } }
+            ?: body?.str("fullName", "full_name", "accountName", "companyName", "name")
+
+        val isPremiumNinSlip = serviceType != VerificationType.BVN &&
+            serviceType != VerificationType.BVN_PHONE &&
+            serviceType != VerificationType.CAC &&
+            (slipFormat.contains("Premium", true) || slipFormat.contains("Card", true) || slipFormat.contains("White", true))
+
+        val resolvedNames = Formatters.resolveOverlayNames(
+            surname = rawSurname,
+            firstName = rawFirstName,
+            otherName = rawOtherName,
+            fullName = rawFullName ?: extraName.takeIf { it.isNotBlank() }
+        )
+
+        val fullName = if (isPremiumNinSlip) {
+            resolvedNames.canonicalFullName.ifBlank { extraName.ifBlank { "Verified Identity Holder" } }
+        } else {
+            rawFullName
+                ?: listOfNotNull(rawSurname, rawFirstName, rawOtherName)
+                    .joinToString(" ")
+                    .ifBlank { extraName.ifBlank { "Verified Identity Holder" } }
+        }
 
         val tracking = data?.str("trackingId", "tracking_id", "trackingNo")
             ?: primaryData?.str("trackingId", "tracking_id", "trackingNo")
@@ -2612,10 +2653,11 @@ class SmartLinkRepository(context: Context) {
         val updatedUser = user.copy(walletBalance = after)
         db.updateUser(updatedUser)
 
-        val resolvedProvider = data?.str("provider", "providerName", "gateway")
+        val rawResolvedProvider = data?.str("provider", "providerName", "gateway")
             ?: primaryData?.str("provider", "providerName", "gateway")
             ?: body?.str("provider", "providerName")
             ?: resolvedProviderLabel
+        val resolvedProvider = sanitizeProviderLabel(rawResolvedProvider)
 
         val record = VerificationRecord(
             id = data?.str("slipId", "slip_id", "id")
@@ -2649,7 +2691,10 @@ class SmartLinkRepository(context: Context) {
             fee = fee,
             status = "SUCCESS",
             providerName = resolvedProvider,
-            photoBase64 = cleanPhoto
+            photoBase64 = cleanPhoto,
+            surname = resolvedNames.topSurnameLine.uppercase(),
+            firstName = resolvedNames.firstName.uppercase(),
+            middleName = resolvedNames.otherName.uppercase()
         )
         db.insertVerification(record)
         recordVerificationTransaction(
@@ -2662,7 +2707,7 @@ class SmartLinkRepository(context: Context) {
             before = before,
             after = after,
             tracking = tracking,
-            portal = resolvedProvider.uppercase().replace(" ", "_")
+            portal = "SmartLink NG"
         )
         loadUserSession(updatedUser)
         Result.success(record)
@@ -2712,15 +2757,69 @@ class SmartLinkRepository(context: Context) {
             bytes[3] == 'F'.code.toByte()
     }
 
+    private fun isValidPhotoString(raw: String): Boolean {
+        val t = raw.trim().removeSurrounding("\"")
+        if (t.isBlank()) return false
+        val lower = t.lowercase()
+        if (lower in setOf("null", "none", "n/a", "na", "undefined", "false", "true", "-", "[object object]")) {
+            return false
+        }
+        return t.startsWith("http://", true) ||
+            t.startsWith("https://", true) ||
+            t.startsWith("data:image", true) ||
+            t.startsWith("/") ||
+            t.length >= 32
+    }
+
+    private fun isLikelyBase64Image(raw: String): Boolean {
+        val trimmed = raw.trim().removeSurrounding("\"")
+        if (trimmed.isBlank()) return false
+        if (trimmed.startsWith("data:image/", ignoreCase = true)) return true
+        val stripped = trimmed
+            .replace("\\/", "/")
+            .replace("\\n", "")
+            .replace("\\r", "")
+            .replace("\\s+".toRegex(), "")
+        if (
+            stripped.startsWith("/9j/") ||
+            stripped.startsWith("iVBOR", ignoreCase = false) ||
+            stripped.startsWith("R0lGOD", ignoreCase = false) ||
+            stripped.startsWith("UklGR", ignoreCase = false)
+        ) {
+            return true
+        }
+        return !stripped.startsWith("http://", true) &&
+            !stripped.startsWith("https://", true) &&
+            !stripped.contains("://") &&
+            stripped.length >= 100 &&
+            stripped.all { it.isLetterOrDigit() || it == '+' || it == '/' || it == '=' || it == '-' || it == '_' }
+    }
+
+    private fun decodeByteArrayJsonObject(obj: JsonObject): String? {
+        val arr = obj["data"] as? JsonArray ?: return null
+        if (arr.size < 64) return null
+        val bytes = ByteArray(arr.size)
+        for (i in arr.indices) {
+            val v = (arr[i] as? JsonPrimitive)?.intOrNull ?: return null
+            bytes[i] = v.toByte()
+        }
+        return Base64.encodeToString(bytes, Base64.NO_WRAP)
+    }
+
     private fun extractPhotoCandidate(root: JsonElement?, depth: Int = 0): String? {
-        if (root == null || depth > 5) return null
+        if (root == null || depth > 6) return null
         val photoKeys = setOf(
             "photo", "photobase64", "photo_base64", "passport", "passportphoto", "passport_photo",
-            "passporturl", "passport_url", "portrait", "image", "imagebase64", "image_base64",
-            "photourl", "photo_url", "imageurl", "image_url", "photograph", "picture", "avatar",
-            "headshot", "face", "facialimage", "facial_image", "biometricphoto", "biometric_photo",
-            "base64image", "base64_image", "ninphoto", "nin_photo", "bvnphoto", "bvn_photo",
-            "userphoto", "user_photo", "img", "photo_data", "photodata", "imagedata", "image_data"
+            "passporturl", "passport_url", "passportimage", "passport_image", "passportbase64", "passport_base64",
+            "portrait", "portraitimage", "portrait_image", "portraitbase64", "portrait_base64", "portraiturl", "portrait_url",
+            "image", "imagebase64", "image_base64", "photourl", "photo_url", "imageurl", "image_url",
+            "photograph", "picture", "picturebase64", "picture_base64", "pictureurl", "picture_url",
+            "avatar", "headshot", "face", "faceimage", "face_image", "facialimage", "facial_image",
+            "facialphoto", "facial_photo", "biometricphoto", "biometric_photo", "base64image", "base64_image",
+            "ninphoto", "nin_photo", "ninimage", "nin_image", "bvnphoto", "bvn_photo", "bvnimage", "bvn_image",
+            "userphoto", "user_photo", "profilephoto", "profile_photo", "profileimage", "profile_image",
+            "holderphoto", "holder_photo", "slipphoto", "slip_photo", "selfie", "selfieurl", "selfie_url",
+            "img", "photo_data", "photodata", "imagedata", "image_data", "photoimg", "photo_img"
         )
         when (root) {
             is JsonObject -> {
@@ -2729,13 +2828,12 @@ class SmartLinkRepository(context: Context) {
                         when (value) {
                             is JsonPrimitive -> {
                                 val text = value.contentOrNull?.trim().orEmpty()
-                                if (text.isNotBlank() && !text.equals("null", ignoreCase = true)) {
-                                    return text
-                                }
+                                if (isValidPhotoString(text)) return text
                             }
                             is JsonObject -> {
-                                val nested = value.str("base64", "data", "url", "uri", "src", "value", "image", "photo")
-                                if (!nested.isNullOrBlank()) return nested
+                                decodeByteArrayJsonObject(value)?.let { return it }
+                                val nested = value.str("base64", "data", "url", "uri", "src", "value", "image", "photo", "content")
+                                if (!nested.isNullOrBlank() && isValidPhotoString(nested)) return nested
                             }
                             else -> Unit
                         }
@@ -2746,6 +2844,9 @@ class SmartLinkRepository(context: Context) {
                         val found = extractPhotoCandidate(value, depth + 1)
                         if (!found.isNullOrBlank()) return found
                     }
+                }
+                if (depth == 0) {
+                    return scanAnyBase64ImageSignature(root)
                 }
             }
             is JsonArray -> {
@@ -2759,10 +2860,46 @@ class SmartLinkRepository(context: Context) {
         return null
     }
 
+    private fun scanAnyBase64ImageSignature(root: JsonElement?, depth: Int = 0): String? {
+        if (root == null || depth > 6) return null
+        when (root) {
+            is JsonPrimitive -> {
+                val text = root.contentOrNull?.trim().orEmpty()
+                if (text.length >= 64 && (
+                        text.startsWith("data:image/", ignoreCase = true) ||
+                            text.startsWith("/9j/") ||
+                            text.startsWith("iVBOR") ||
+                            text.startsWith("R0lGOD") ||
+                            text.startsWith("UklGR")
+                        )
+                ) {
+                    return text
+                }
+            }
+            is JsonObject -> {
+                for ((_, value) in root) {
+                    val found = scanAnyBase64ImageSignature(value, depth + 1)
+                    if (!found.isNullOrBlank()) return found
+                }
+            }
+            is JsonArray -> {
+                for (elem in root) {
+                    val found = scanAnyBase64ImageSignature(elem, depth + 1)
+                    if (!found.isNullOrBlank()) return found
+                }
+            }
+        }
+        return null
+    }
+
     private fun normalizeBase64(raw: String): String {
-        val stripped = raw.trim()
+        val cleaned = raw.trim()
             .removeSurrounding("\"")
-            .substringAfter("base64,", raw.trim().removeSurrounding("\""))
+            .replace("\\/", "/")
+            .replace("\\n", "")
+            .replace("\\r", "")
+        val stripped = cleaned
+            .substringAfter("base64,", cleaned)
             .replace("\\s+".toRegex(), "")
             .replace('-', '+')
             .replace('_', '/')
@@ -2782,27 +2919,48 @@ class SmartLinkRepository(context: Context) {
 
     private fun resolvePhotoToBase64(candidate: String?, sessionBearer: String?): String {
         val raw = candidate?.trim()?.removeSurrounding("\"").orEmpty()
-        if (raw.isBlank() || raw.equals("null", ignoreCase = true)) return ""
-        val isUrl = raw.startsWith("http://", ignoreCase = true) ||
-            raw.startsWith("https://", ignoreCase = true) ||
-            raw.startsWith("/")
-        if (isUrl) {
-            val fullUrl = if (raw.startsWith("/")) {
+        if (!isValidPhotoString(raw)) return ""
+        if (isLikelyBase64Image(raw)) {
+            return normalizeBase64(raw)
+        }
+        val isHttpUrl = raw.startsWith("http://", ignoreCase = true) ||
+            raw.startsWith("https://", ignoreCase = true)
+        val isRelativePath = raw.startsWith("/") && !raw.startsWith("/9j/")
+        if (isHttpUrl || isRelativePath) {
+            val fullUrl = if (isRelativePath) {
                 SecretsConfig.providerApiBaseUrl.trimEnd('/') + raw
             } else {
                 raw
             }
-            val downloadedBytes = runCatching {
+            val fetched = runCatching {
                 val reqBuilder = Request.Builder().url(fullUrl).get()
                 if (!sessionBearer.isNullOrBlank() && fullUrl.startsWith(SecretsConfig.providerApiBaseUrl.trimEnd('/'), ignoreCase = true)) {
                     reqBuilder.header("Authorization", sessionBearer)
                 }
                 NetworkModule.httpClient.newCall(reqBuilder.build()).execute().use { resp ->
-                    if (resp.isSuccessful) resp.body?.bytes() else null
+                    if (!resp.isSuccessful) return@use null
+                    val ctype = resp.header("Content-Type")?.lowercase().orEmpty()
+                    val bytes = resp.body?.bytes() ?: return@use null
+                    ctype to bytes
                 }
             }.getOrNull()
-            if (downloadedBytes != null && downloadedBytes.isNotEmpty()) {
-                return Base64.encodeToString(downloadedBytes, Base64.NO_WRAP)
+            if (fetched != null) {
+                val (ctype, downloadedBytes) = fetched
+                if (downloadedBytes.isNotEmpty()) {
+                    if (ctype.contains("json") || ctype.contains("text")) {
+                        val asText = downloadedBytes.toString(Charsets.UTF_8).trim()
+                        val jsonExtracted = runCatching {
+                            val elem = NetworkModule.json.parseToJsonElement(asText)
+                            extractPhotoCandidate(elem)
+                        }.getOrNull()
+                        val target = jsonExtracted ?: asText
+                        if (isLikelyBase64Image(target)) {
+                            return normalizeBase64(target)
+                        }
+                    } else {
+                        return Base64.encodeToString(downloadedBytes, Base64.NO_WRAP)
+                    }
+                }
             }
             return ""
         }
@@ -2816,7 +2974,7 @@ class SmartLinkRepository(context: Context) {
         val record = _verifications.value.firstOrNull { it.id == slipId }
             ?: user?.let { db.getVerificationsForUser(it.uid).firstOrNull { rec -> rec.id == slipId } }
 
-        // 1. Primary Render slip endpoint: POST /api/slips/generate-overlay-pdf
+        // 1. Primary server slip endpoint: POST /api/slips/generate-overlay-pdf
         if (user != null && record != null && sessionBearer != null) {
             val isBvn = record.serviceType == VerificationType.BVN || record.serviceType == VerificationType.BVN_PHONE
             val slipTypeParam = when {
@@ -2825,6 +2983,15 @@ class SmartLinkRepository(context: Context) {
                 record.slipFormat.contains("Regular", ignoreCase = true) -> "NIN_REGULAR"
                 else -> "NIN_PREMIUM_WHITE"
             }
+            val isNinPremium = slipTypeParam == "NIN_PREMIUM_WHITE"
+            val names = if (isNinPremium) {
+                Formatters.resolveOverlayNames(
+                    surname = record.surname,
+                    firstName = record.firstName,
+                    otherName = record.middleName,
+                    fullName = record.fullName
+                )
+            } else null
             val rawPhoto = resolvePhotoToBase64(record.photoBase64, sessionBearer)
             val photoDataUri = if (rawPhoto.isNotBlank()) {
                 val mime = detectImageMimeType(rawPhoto)
@@ -2844,7 +3011,13 @@ class SmartLinkRepository(context: Context) {
                         providerName = record.providerName,
                         reference = record.reference,
                         trackingId = record.trackingId,
-                        fullName = record.fullName,
+                        fullName = names?.canonicalFullName?.ifBlank { record.fullName } ?: record.fullName,
+                        surname = names?.topSurnameLine.orEmpty(),
+                        firstName = names?.firstName.orEmpty(),
+                        middleName = names?.otherName.orEmpty(),
+                        otherName = names?.otherName.orEmpty(),
+                        otherNames = names?.givenNamesLine.orEmpty(),
+                        givenNames = names?.givenNamesLine.orEmpty(),
                         nin = if (!isBvn) record.verifiedId else "",
                         bvn = if (isBvn) record.verifiedId else "",
                         gender = record.gender,
@@ -2870,30 +3043,13 @@ class SmartLinkRepository(context: Context) {
             }
         }
 
-        // 2. Fallback GET endpoints
-        val devApiKey = candidateDeveloperApiKeys().firstOrNull()
-        if (devApiKey != null) {
-            val v1Resp = runCatching {
-                providerApi.downloadSlipPdf("Bearer $devApiKey", slipId, devApiKey)
-            }.getOrNull()
-            if (v1Resp != null && v1Resp.isSuccessful) {
-                val bytes = v1Resp.body()?.bytes()
-                if (isValidPdfBytes(bytes)) return@withContext bytes
-            }
-        }
+        // 2. Fallback GET endpoint via user session
         val bearer = sessionBearer ?: return@withContext null
         val sessionResp = runCatching {
             providerApi.downloadSlipPdfUserSession(bearer, slipId, user?.uid)
-        }.getOrNull()
-        if (sessionResp != null && sessionResp.isSuccessful) {
-            val bytes = sessionResp.body()?.bytes()
-            if (isValidPdfBytes(bytes)) return@withContext bytes
-        }
-        val jwtV1Resp = runCatching {
-            providerApi.downloadSlipPdf(bearer, slipId, null)
         }.getOrNull() ?: return@withContext null
-        if (!jwtV1Resp.isSuccessful) return@withContext null
-        val bytes = jwtV1Resp.body()?.bytes()
+        if (!sessionResp.isSuccessful) return@withContext null
+        val bytes = sessionResp.body()?.bytes()
         if (isValidPdfBytes(bytes)) bytes else null
     }
 
@@ -3014,133 +3170,153 @@ class SmartLinkRepository(context: Context) {
         Result.success(app)
     }
 
-    fun updateSecurityProfile(
-        newPhone: String? = null,
-        newEmail: String? = null,
-        newPassword: String? = null,
-        newPin: String? = null,
-        togglePinRequired: Boolean? = null
-    ): Result<UserProfile> {
-        val user = _currentUser.value ?: return Result.failure(IllegalStateException("Not signed in."))
-        var updated = user
-
-        if (newPhone != null) {
-            val check = Formatters.validateNigerianPhone(newPhone)
-            if (!check.valid) return Result.failure(IllegalArgumentException(check.error))
-            updated = updated.copy(phoneNumber = check.formattedValue)
-        }
-        if (newEmail != null) {
-            val check = Formatters.validateEmail(newEmail)
-            if (!check.valid) return Result.failure(IllegalArgumentException(check.error))
-            updated = updated.copy(email = check.formattedValue)
-        }
-        if (newPassword != null && newPassword.length < 6) {
-            return Result.failure(IllegalArgumentException("Password must be at least 6 characters."))
-        }
-        if (newPin != null) {
-            if (!newPin.matches(Regex("^\\d{4}$"))) {
-                return Result.failure(IllegalArgumentException("Transaction PIN must be exactly 4 digits."))
-            }
-            updated = updated.copy(hasTransactionPin = true, transactionPin = newPin, pinRequiredForTransactions = true)
-        }
-        if (togglePinRequired != null) {
-            if (togglePinRequired && !updated.hasTransactionPin) {
-                return Result.failure(IllegalArgumentException("Set a 4-digit PIN first before enabling PIN protection."))
-            }
-            updated = updated.copy(pinRequiredForTransactions = togglePinRequired)
-        }
-
-        db.updateUser(updated, newPassword)
-        if (newPassword != null) {
-            sessionPasswordForBiometric = newPassword
-            if (_biometricEnabled.value && _biometricSavedEmail.value.equals(user.email, ignoreCase = true)) {
-                saveBiometricCredentials(updated.email, newPassword)
-            }
-        }
-        loadUserSession(updated)
-        return Result.success(updated)
-    }
-
-    fun saveExistingDeveloperApiKey(rawKey: String): Result<DeveloperApiKey> {
-        val user = _currentUser.value ?: return Result.failure(IllegalStateException("Not signed in."))
-        val cleanKey = rawKey.trim()
-        if (cleanKey.length < 12 || cleanKey.startsWith("eyJ") || cleanKey.contains(" ")) {
-            return Result.failure(
-                IllegalArgumentException("Enter a valid SmartLink Live API key from your Developer Portal (not a session token).")
-            )
-        }
-        db.setPref("smartlink_live_api_key", cleanKey)
-        val prefix = cleanKey.take(9)
-        val key = DeveloperApiKey(
-            id = "PORTAL-${UUID.randomUUID().toString().take(8).uppercase()}",
-            userId = user.uid,
-            name = "SmartLink Portal Live Key",
-            prefix = prefix,
-            maskedKey = "$prefix••••••••${cleanKey.takeLast(4)}",
-            environment = "LIVE"
-        )
-        db.insertApiKey(key)
-        refreshUserCollections(user)
-        return Result.success(key)
-    }
-
-    suspend fun createDeveloperApiKey(name: String, env: String): Result<Pair<DeveloperApiKey, String>> = withContext(Dispatchers.IO) {
-        val user = _currentUser.value ?: return@withContext Result.failure(IllegalStateException("Not signed in."))
-        val cleanName = name.trim().ifEmpty { "SmartLink Integration Key" }
+    suspend fun requestSecurityOtp(purpose: String = "SECURITY_UPDATE"): Result<String> = withContext(Dispatchers.IO) {
+        val user = _currentUser.value ?: return@withContext Result.failure(IllegalStateException("Please sign in first."))
+        val cleanEmail = user.email.trim().lowercase()
         val bearer = sessionBearerToken()
-        if (isLiveSessionActive() && bearer != null) {
-            val resp = runCatching {
-                backendApi.createDeveloperKey(bearer, CreateApiKeyRequest(cleanName, env), user.uid)
-            }.getOrNull()
-            if (resp != null && resp.isSuccessful) {
-                val root = resp.body()
-                val data = root?.obj("data", "key", "apiKey", "result") ?: root
-                val fullKey = data?.str("key", "secretKey", "apiKey", "liveKey", "token")
-                    ?: root?.str("key", "secretKey", "apiKey", "liveKey")
-                if (!fullKey.isNullOrBlank()) {
-                    if (env.equals("LIVE", ignoreCase = true)) {
-                        db.setPref("smartlink_live_api_key", fullKey)
-                    }
-                    val key = DeveloperApiKey(
-                        id = data?.str("id") ?: "KEY-${UUID.randomUUID().toString().take(8).uppercase()}",
-                        userId = user.uid,
-                        name = cleanName,
-                        prefix = fullKey.take(9),
-                        maskedKey = "${fullKey.take(9)}••••••••${fullKey.takeLast(4)}",
-                        environment = env
-                    )
-                    db.insertApiKey(key)
-                    refreshUserCollections(user)
-                    return@withContext Result.success(key to fullKey)
-                }
-            }
-            val serverErr = if (resp != null) {
-                parseJsonResponseError(resp, "Unable to generate API key on server (${resp.code()}).")
-            } else {
-                "Unable to reach SmartLink Developer Portal. Check your internet connection."
+
+        val secResp = runCatching {
+            backendApi.requestSecurityOtp(
+                bearer = bearer,
+                userIdHeader = user.uid,
+                body = SecurityOtpRequest(email = cleanEmail, userId = user.uid, purpose = purpose)
+            )
+        }.getOrNull()
+
+        if (secResp != null && secResp.code() != 404) {
+            if (secResp.isSuccessful && secResp.body()?.bool("success") != false) {
+                val msg = secResp.body()?.str("message")
+                    ?: "A 6-digit verification OTP has been sent to $cleanEmail. Check your inbox and spam folder."
+                return@withContext Result.success(msg)
             }
             return@withContext Result.failure(
-                IllegalStateException("$serverErr You can also paste an existing Live API key below.")
+                IllegalArgumentException(parseJsonResponseError(secResp, "Unable to send security OTP to $cleanEmail."))
             )
         }
 
-        Result.failure(
-            IllegalStateException("Sign in to a live SmartLink account to generate or save a Developer API key.")
-        )
+        requestPasswordResetOtp(cleanEmail)
     }
 
-    suspend fun revokeDeveloperApiKey(keyId: String) = withContext(Dispatchers.IO) {
+    suspend fun verifyOtpAndChangePassword(
+        otpCode: String,
+        newPassword: String
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val user = _currentUser.value ?: return@withContext Result.failure(IllegalStateException("Please sign in first."))
+        val result = verifyOtpAndResetPassword(user.email, otpCode, newPassword)
+        result.onSuccess {
+            sessionPasswordForBiometric = newPassword
+            if (_biometricEnabled.value && _biometricSavedEmail.value.equals(user.email, ignoreCase = true)) {
+                saveBiometricCredentials(user.email, newPassword)
+            }
+        }
+        result
+    }
+
+    suspend fun verifyOtpAndSetTransactionPin(
+        otpCode: String,
+        newPin: String
+    ): Result<UserProfile> = withContext(Dispatchers.IO) {
+        val user = _currentUser.value ?: return@withContext Result.failure(IllegalStateException("Please sign in first."))
+        val otpCheck = Formatters.validateOtp(otpCode)
+        if (!otpCheck.valid) {
+            return@withContext Result.failure(IllegalArgumentException(otpCheck.error))
+        }
+        val pinCheck = Formatters.validatePin(newPin)
+        if (!pinCheck.valid) {
+            return@withContext Result.failure(IllegalArgumentException(pinCheck.error))
+        }
+
+        val cleanOtp = otpCheck.formattedValue
+        val cleanPin = pinCheck.formattedValue
+        val cleanEmail = user.email.trim().lowercase()
+
+        refreshSupabaseSessionIfPossible()
         val bearer = sessionBearerToken()
-        if (isLiveSessionActive() && bearer != null) {
-            runCatching { backendApi.revokeDeveloperKey(bearer, keyId, _currentUser.value?.uid) }
+        val req = SetTransactionPinOtpRequest(
+            userId = user.uid,
+            email = cleanEmail,
+            otp = cleanOtp,
+            pin = cleanPin
+        )
+
+        var serverOtpVerified = false
+        var primaryResp = runCatching {
+            backendApi.setTransactionPinWithOtp(bearer, user.uid, req)
+        }.getOrNull()
+
+        if (primaryResp != null && primaryResp.code() == 404) {
+            primaryResp = runCatching {
+                backendApi.setPinAltWithOtp(bearer, user.uid, req)
+            }.getOrNull()
         }
-        val existing = _apiKeys.value.firstOrNull { it.id == keyId }
-        val savedLive = savedUserLiveApiKey()
-        if (existing != null && savedLive != null && savedLive.startsWith(existing.prefix)) {
-            db.setPref("smartlink_live_api_key", null)
+
+        if (primaryResp != null && primaryResp.code() != 404) {
+            if (primaryResp.isSuccessful && primaryResp.body()?.bool("success") != false) {
+                serverOtpVerified = true
+            } else {
+                return@withContext Result.failure(
+                    IllegalArgumentException(
+                        parseJsonResponseError(primaryResp, "Invalid or expired OTP code. Please verify or request a new OTP.")
+                    )
+                )
+            }
         }
-        db.deleteApiKey(keyId)
-        refreshUserCollections()
+
+        if (!serverOtpVerified) {
+            val verifyResp = runCatching {
+                backendApi.verifyOtp(VerifyOtpRequest(email = cleanEmail, otp = cleanOtp))
+            }.getOrNull()
+            if (verifyResp != null && verifyResp.code() != 404) {
+                if (verifyResp.isSuccessful && verifyResp.body()?.bool("success") != false) {
+                    serverOtpVerified = true
+                } else {
+                    return@withContext Result.failure(
+                        IllegalArgumentException(
+                            parseJsonResponseError(verifyResp, "Invalid or expired OTP code. Please verify or request a new OTP.")
+                        )
+                    )
+                }
+            }
+        }
+
+        if (!serverOtpVerified) {
+            val supApi = supabaseApi
+            val anonKey = SecretsConfig.supabaseAnonKey
+            if (supApi != null && anonKey != null) {
+                val supVerify = runCatching {
+                    supApi.verifyOtp(anonKey, SupabaseVerifyOtpRequest(type = "recovery", email = cleanEmail, token = cleanOtp))
+                }.getOrNull()
+                if (supVerify != null && supVerify.isSuccessful && !supVerify.body()?.accessToken.isNullOrBlank()) {
+                    serverOtpVerified = true
+                }
+            }
+        }
+
+        if (!serverOtpVerified) {
+            return@withContext Result.failure(
+                IllegalStateException("OTP verification is required on the server before saving your Transaction PIN. Please check your 6-digit code or request a new OTP.")
+            )
+        }
+
+        val updated = user.copy(
+            hasTransactionPin = true,
+            transactionPin = cleanPin,
+            pinRequiredForTransactions = true
+        )
+        db.updateUser(updated)
+        loadUserSession(updated)
+        Result.success(updated)
+    }
+
+    fun setPinRequiredForTransactions(pinRequired: Boolean): Result<UserProfile> {
+        val user = _currentUser.value ?: return Result.failure(IllegalStateException("Not signed in."))
+        if (pinRequired && !user.hasTransactionPin) {
+            return Result.failure(IllegalArgumentException("Set a 4-digit PIN via email OTP first before enabling PIN protection."))
+        }
+        val updated = user.copy(pinRequiredForTransactions = pinRequired)
+        db.updateUser(updated)
+        loadUserSession(updated)
+        return Result.success(updated)
     }
 
     fun updateCacApplicationStatus(appId: String, status: String) {
@@ -3239,19 +3415,47 @@ class SmartLinkRepository(context: Context) {
         }
     }
 
+    private fun sanitizeUserMessage(raw: String): String {
+        val cleaned = raw
+            .replace(Regex("https?://[^\\s]*onrender\\.com[^\\s]*", RegexOption.IGNORE_CASE), "SmartLink service")
+            .replace(Regex("\\b(supabase|turso|identro|lumiid|bigisub|onrender|render)\\b", RegexOption.IGNORE_CASE), "SmartLink service")
+            .replace(Regex("(SmartLink service\\s*[/,&]+\\s*)+SmartLink service", RegexOption.IGNORE_CASE), "SmartLink service")
+            .replace(Regex("SmartLink service\\s+service", RegexOption.IGNORE_CASE), "SmartLink service")
+            .trim()
+        return cleaned.ifBlank { raw }
+    }
+
+    private fun sanitizeProviderLabel(raw: String?): String {
+        val value = raw?.trim().orEmpty()
+        if (value.isBlank()) return "SmartLink Registry"
+        val lower = value.lowercase()
+        val sensitive = listOf("supabase", "turso", "identro", "lumiid", "bigisub", "render", "express", "gotrue")
+        return if (sensitive.any { lower.contains(it) }) "SmartLink Registry" else value
+    }
+
+    private fun sanitizePortalLabel(raw: String?): String {
+        val value = raw?.trim().orEmpty()
+        if (value.isBlank()) return "SmartLink NG"
+        val lower = value.lowercase()
+        val sensitive = listOf("supabase", "turso", "identro", "lumiid", "bigisub", "render", "express", "cloud_sync", "bill_payment_engine")
+        return if (sensitive.any { lower.contains(it) }) "SmartLink NG" else value
+    }
+
     private fun parseErrorBody(resp: Response<*>, fallback: String): String {
         val raw = runCatching { resp.errorBody()?.string() }.getOrNull() ?: return fallback
-        return runCatching {
+        val msg = runCatching {
             val elem = NetworkModule.json.parseToJsonElement(raw).jsonObject
             elem.str("error_description", "msg", "message", "error") ?: fallback
         }.getOrDefault(fallback)
+        return sanitizeUserMessage(msg)
     }
 
     private fun parseJsonResponseError(resp: Response<JsonObject>, fallback: String): String {
         val raw = runCatching { resp.errorBody()?.string() }.getOrNull() ?: return fallback
-        return runCatching {
+        val msg = runCatching {
             val elem = NetworkModule.json.parseToJsonElement(raw).jsonObject
             elem.str("error", "message", "error_description", "msg") ?: fallback
         }.getOrDefault(fallback)
+        return sanitizeUserMessage(msg)
     }
 }

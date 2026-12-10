@@ -298,7 +298,7 @@ fun WalletFundingScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(tx.serviceName, style = MaterialTheme.typography.titleSmall)
                             Text(
-                                text = "${tx.recipientDetails.ifBlank { tx.portal }} • ${Formatters.formatDateTime(tx.createdAt)}",
+                                text = "${tx.recipientDetails.ifBlank { "Wallet Funding" }} • ${Formatters.formatDateTime(tx.createdAt)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

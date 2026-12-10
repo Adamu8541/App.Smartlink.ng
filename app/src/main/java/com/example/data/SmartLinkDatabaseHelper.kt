@@ -6,7 +6,6 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.example.model.ActivityEvent
 import com.example.model.CacFilingApplication
-import com.example.model.DeveloperApiKey
 import com.example.model.TransactionStatus
 import com.example.model.TransactionType
 import com.example.model.UserProfile
@@ -23,7 +22,7 @@ class SmartLinkDatabaseHelper(context: Context) : SQLiteOpenHelper(
 ) {
     companion object {
         private const val DATABASE_NAME = "smartlink_ng.db"
-        private const val DATABASE_VERSION = 3
+        private const val DATABASE_VERSION = 5
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -92,7 +91,10 @@ class SmartLinkDatabaseHelper(context: Context) : SQLiteOpenHelper(
                 status TEXT NOT NULL,
                 provider_name TEXT NOT NULL,
                 created_at INTEGER NOT NULL,
-                photo_base64 TEXT NOT NULL DEFAULT ''
+                photo_base64 TEXT NOT NULL DEFAULT '',
+                surname TEXT NOT NULL DEFAULT '',
+                first_name TEXT NOT NULL DEFAULT '',
+                middle_name TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
@@ -112,21 +114,6 @@ class SmartLinkDatabaseHelper(context: Context) : SQLiteOpenHelper(
                 fee REAL NOT NULL,
                 status TEXT NOT NULL,
                 comments TEXT NOT NULL,
-                created_at INTEGER NOT NULL
-            )
-            """.trimIndent()
-        )
-
-        db.execSQL(
-            """
-            CREATE TABLE api_keys (
-                id TEXT PRIMARY KEY,
-                user_id TEXT NOT NULL,
-                name TEXT NOT NULL,
-                prefix TEXT NOT NULL,
-                masked_key TEXT NOT NULL,
-                environment TEXT NOT NULL,
-                status TEXT NOT NULL,
                 created_at INTEGER NOT NULL
             )
             """.trimIndent()
@@ -178,6 +165,16 @@ class SmartLinkDatabaseHelper(context: Context) : SQLiteOpenHelper(
             runCatching {
                 db.execSQL("ALTER TABLE verifications ADD COLUMN photo_base64 TEXT NOT NULL DEFAULT ''")
             }
+        }
+        if (oldVersion < 4) {
+            runCatching {
+                db.execSQL("DROP TABLE IF EXISTS api_keys")
+            }
+        }
+        if (oldVersion < 5) {
+            runCatching { db.execSQL("ALTER TABLE verifications ADD COLUMN surname TEXT NOT NULL DEFAULT ''") }
+            runCatching { db.execSQL("ALTER TABLE verifications ADD COLUMN first_name TEXT NOT NULL DEFAULT ''") }
+            runCatching { db.execSQL("ALTER TABLE verifications ADD COLUMN middle_name TEXT NOT NULL DEFAULT ''") }
         }
     }
 
@@ -294,7 +291,6 @@ class SmartLinkDatabaseHelper(context: Context) : SQLiteOpenHelper(
             writableDatabase.delete("transactions", "user_id = ?", arrayOf(uid))
             writableDatabase.delete("verifications", "user_id = ?", arrayOf(uid))
             writableDatabase.delete("cac_applications", "user_id = ?", arrayOf(uid))
-            writableDatabase.delete("api_keys", "user_id = ?", arrayOf(uid))
             writableDatabase.delete("activity_events", "user_id = ?", arrayOf(uid))
             writableDatabase.delete("users", "uid = ?", arrayOf(uid))
         }
@@ -441,6 +437,9 @@ class SmartLinkDatabaseHelper(context: Context) : SQLiteOpenHelper(
             put("provider_name", v.providerName)
             put("created_at", v.createdAt)
             put("photo_base64", resolvedPhoto)
+            put("surname", v.surname)
+            put("first_name", v.firstName)
+            put("middle_name", v.middleName)
         }
         writableDatabase.insertWithOnConflict("verifications", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
@@ -453,6 +452,9 @@ class SmartLinkDatabaseHelper(context: Context) : SQLiteOpenHelper(
         ).use { c ->
             while (c.moveToNext()) {
                 val photoIdx = c.getColumnIndex("photo_base64")
+                val surnameIdx = c.getColumnIndex("surname")
+                val firstNameIdx = c.getColumnIndex("first_name")
+                val middleNameIdx = c.getColumnIndex("middle_name")
                 list.add(
                     VerificationRecord(
                         id = c.getString(c.getColumnIndexOrThrow("id")),
@@ -476,7 +478,10 @@ class SmartLinkDatabaseHelper(context: Context) : SQLiteOpenHelper(
                         status = c.getString(c.getColumnIndexOrThrow("status")),
                         providerName = c.getString(c.getColumnIndexOrThrow("provider_name")),
                         createdAt = c.getLong(c.getColumnIndexOrThrow("created_at")),
-                        photoBase64 = if (photoIdx >= 0) c.getString(photoIdx).orEmpty() else ""
+                        photoBase64 = if (photoIdx >= 0) c.getString(photoIdx).orEmpty() else "",
+                        surname = if (surnameIdx >= 0) c.getString(surnameIdx).orEmpty() else "",
+                        firstName = if (firstNameIdx >= 0) c.getString(firstNameIdx).orEmpty() else "",
+                        middleName = if (middleNameIdx >= 0) c.getString(middleNameIdx).orEmpty() else ""
                     )
                 )
             }
@@ -541,48 +546,6 @@ class SmartLinkDatabaseHelper(context: Context) : SQLiteOpenHelper(
             put("comments", comments)
         }
         writableDatabase.update("cac_applications", cv, "id = ?", arrayOf(id))
-    }
-
-    fun insertApiKey(key: DeveloperApiKey) {
-        val cv = ContentValues().apply {
-            put("id", key.id)
-            put("user_id", key.userId)
-            put("name", key.name)
-            put("prefix", key.prefix)
-            put("masked_key", key.maskedKey)
-            put("environment", key.environment)
-            put("status", key.status)
-            put("created_at", key.createdAt)
-        }
-        writableDatabase.insertWithOnConflict("api_keys", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
-    }
-
-    fun getApiKeysForUser(userId: String): List<DeveloperApiKey> {
-        val list = mutableListOf<DeveloperApiKey>()
-        readableDatabase.rawQuery(
-            "SELECT * FROM api_keys WHERE user_id = ? ORDER BY created_at DESC",
-            arrayOf(userId)
-        ).use { c ->
-            while (c.moveToNext()) {
-                list.add(
-                    DeveloperApiKey(
-                        id = c.getString(c.getColumnIndexOrThrow("id")),
-                        userId = c.getString(c.getColumnIndexOrThrow("user_id")),
-                        name = c.getString(c.getColumnIndexOrThrow("name")),
-                        prefix = c.getString(c.getColumnIndexOrThrow("prefix")),
-                        maskedKey = c.getString(c.getColumnIndexOrThrow("masked_key")),
-                        environment = c.getString(c.getColumnIndexOrThrow("environment")),
-                        status = c.getString(c.getColumnIndexOrThrow("status")),
-                        createdAt = c.getLong(c.getColumnIndexOrThrow("created_at"))
-                    )
-                )
-            }
-        }
-        return list
-    }
-
-    fun deleteApiKey(id: String) {
-        writableDatabase.delete("api_keys", "id = ?", arrayOf(id))
     }
 
     private fun cursorToUser(c: android.database.Cursor): UserProfile {

@@ -6,11 +6,9 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -64,6 +62,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.CatalogData
 import com.example.model.ServiceCategory
@@ -72,7 +71,6 @@ import com.example.model.UserRole
 import com.example.ui.SmartLinkViewModel
 import com.example.ui.components.ServiceCatalogCard
 import com.example.ui.components.ServiceIconBox
-import com.example.ui.components.SmartLinkLogoMark
 import com.example.ui.components.WalletBalancePill
 import com.example.ui.components.openWhatsAppDesk
 import com.example.ui.theme.BlueAccent
@@ -104,6 +102,13 @@ fun DashboardScreen(
     val isAdmin = activeUser.role == UserRole.ADMIN || activeUser.role == UserRole.SUPER_ADMIN || activeUser.role == UserRole.STAFF
     val virtualAccount = remember(activeUser.uid) { viewModel.getVirtualAccount(activeUser) }
 
+    val firstName = remember(activeUser.fullName) {
+        activeUser.fullName.trim()
+            .split(Regex("\\s+"))
+            .firstOrNull { it.isNotBlank() }
+            ?: "User"
+    }
+
     val quickServices = remember {
         val specs = listOf(
             Triple("id_nin_ver", "NIN", "Verify & Print Slip"),
@@ -113,7 +118,7 @@ fun DashboardScreen(
             Triple("vtu_electricity", "ELECTRICITY", "Pay Power Bill"),
             Triple("edu_waec", "EDUCATION PINS", "WAEC • NECO • JAMB"),
             Triple("vtu_cable", "CABLE TV", "DStv • GOtv • StarTimes"),
-            Triple("ict_website", "WEBSITE/APP CREATION", "Web, App, Portal • School, Biz, Personal")
+            Triple("ict_website", "WEBSITE/APP CREATION", "Web, App & Portal")
         )
         specs.mapNotNull { (id, label, subtitle) ->
             CatalogData.smartLinkServices.firstOrNull { it.id == id }?.let { svc ->
@@ -136,58 +141,55 @@ fun DashboardScreen(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Brand & Greeting Header
+        // Greeting & Quick Actions Header (No logo image, single first name aligned with action icons)
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    SmartLinkLogoMark(compact = true)
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        IconButton(
-                            onClick = { viewModel.toggleDarkMode() },
-                            modifier = Modifier.testTag("dashboard_theme_toggle")
-                        ) {
-                            Icon(
-                                imageVector = if (isDarkMode) Icons.Default.LightMode else Icons.Default.DarkMode,
-                                contentDescription = "Toggle Dark Theme"
-                            )
-                        }
-                        IconButton(
-                            onClick = { viewModel.refreshData() },
-                            modifier = Modifier.testTag("dashboard_refresh_button")
-                        ) {
-                            Icon(Icons.Default.Refresh, contentDescription = "Refresh Ledger")
-                        }
-                        IconButton(
-                            onClick = onOpenSecurity,
-                            modifier = Modifier.testTag("dashboard_security_button")
-                        ) {
-                            Icon(Icons.Default.Security, contentDescription = "Account & Security")
-                        }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Welcome, $firstName",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("dashboard_welcome_text")
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    IconButton(
+                        onClick = { viewModel.toggleDarkMode() },
+                        modifier = Modifier.testTag("dashboard_theme_toggle")
+                    ) {
+                        Icon(
+                            imageVector = if (isDarkMode) Icons.Default.LightMode else Icons.Default.DarkMode,
+                            contentDescription = "Toggle Dark Theme"
+                        )
                     }
-                }
-                Column {
-                    Text(
-                        text = "Welcome, ${activeUser.fullName.substringBefore(" ")}",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "${activeUser.role.name} • ${activeUser.referralCode}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    IconButton(
+                        onClick = { viewModel.refreshData() },
+                        modifier = Modifier.testTag("dashboard_refresh_button")
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh Ledger")
+                    }
+                    IconButton(
+                        onClick = onOpenSecurity,
+                        modifier = Modifier.testTag("dashboard_security_button")
+                    ) {
+                        Icon(Icons.Default.Security, contentDescription = "Account & Security")
+                    }
                 }
             }
         }
 
-        // Navy Wallet Card
+        // Compact Navy Wallet Card (~1/3 reduced height)
         item {
             Surface(
                 shape = MaterialTheme.shapes.large,
@@ -199,28 +201,41 @@ fun DashboardScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(Brush.linearGradient(listOf(NavyDeep, NavyPrimary, BlueAccent)))
-                        .padding(20.dp)
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.AccountBalanceWallet,
-                                    contentDescription = null,
-                                    tint = EmeraldSuccess,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.AccountBalanceWallet,
+                                        contentDescription = null,
+                                        tint = EmeraldSuccess,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = "AVAILABLE WALLET BALANCE",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.85f)
+                                    )
+                                }
                                 Text(
-                                    text = "AVAILABLE WALLET BALANCE",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.85f)
+                                    text = if (hideBalance) "₦ •••••••" else Formatters.formatNaira(activeUser.walletBalance, true),
+                                    fontFamily = FontFamily.SansSerif,
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.testTag("dashboard_wallet_balance")
                                 )
                             }
                             IconButton(
@@ -236,19 +251,12 @@ fun DashboardScreen(
                         }
 
                         Text(
-                            text = if (hideBalance) "₦ •••••••" else Formatters.formatNaira(activeUser.walletBalance, true),
-                            fontFamily = FontFamily.SansSerif,
-                            style = MaterialTheme.typography.displaySmall,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.testTag("dashboard_wallet_balance")
-                        )
-
-                        Text(
                             text = "Virtual Account: ${virtualAccount.bankName} • ${virtualAccount.accountNumber}",
                             fontFamily = JetBrainsMonoFontFamily,
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.85f)
+                            color = Color.White.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
 
                         Row(
@@ -258,12 +266,13 @@ fun DashboardScreen(
                             Button(
                                 onClick = onOpenWalletFunding,
                                 colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
                                     .testTag("dashboard_fund_wallet_button")
                             ) {
-                                Icon(Icons.Default.Add, contentDescription = null, tint = Color.White)
+                                Icon(Icons.Default.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Fund Wallet", color = Color.White, fontWeight = FontWeight.Bold)
                             }
@@ -271,12 +280,13 @@ fun DashboardScreen(
                                 onClick = { onOpenBills("DATA", "MTN") },
                                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.55f)),
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
                                     .testTag("dashboard_quick_bills_button")
                             ) {
-                                Icon(Icons.Default.Bolt, contentDescription = null)
+                                Icon(Icons.Default.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Bills & Data")
                             }
@@ -286,7 +296,7 @@ fun DashboardScreen(
             }
         }
 
-        // Quick Services Dock
+        // Quick Services Dock (uniform card sizes & tighter spacing from Wallet Card)
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -296,18 +306,19 @@ fun DashboardScreen(
                 Text("Quick Solutions", style = MaterialTheme.typography.titleMedium)
                 TextButton(
                     onClick = onOpenAllServices,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     modifier = Modifier.testTag("dashboard_view_all_services")
                 ) {
                     Text("Explore All (${CatalogData.smartLinkServices.size})")
                 }
             }
 
+            Spacer(Modifier.height(4.dp))
+
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 quickServices.chunked(2).forEach { rowItems ->
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(IntrinsicSize.Max),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         rowItems.forEach { (title, subtitle, service) ->
@@ -315,7 +326,7 @@ fun DashboardScreen(
                                 onClick = { onOpenService(service) },
                                 modifier = Modifier
                                     .weight(1f)
-                                    .fillMaxHeight()
+                                    .height(76.dp)
                                     .testTag("quick_service_${service.id}"),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
@@ -323,11 +334,11 @@ fun DashboardScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .padding(12.dp),
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    ServiceIconBox(service = service, size = 38.dp)
+                                    ServiceIconBox(service = service, size = 34.dp)
                                     Column(
                                         modifier = Modifier.weight(1f),
                                         verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -335,13 +346,16 @@ fun DashboardScreen(
                                         Text(
                                             text = title,
                                             style = MaterialTheme.typography.titleSmall,
+                                            fontSize = 12.5.sp,
                                             fontWeight = FontWeight.Bold,
-                                            maxLines = 2,
+                                            maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
                                             text = subtitle,
                                             style = MaterialTheme.typography.labelSmall,
+                                            fontSize = 10.5.sp,
+                                            lineHeight = 13.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             fontWeight = FontWeight.Medium,
                                             maxLines = 2,
@@ -519,7 +533,7 @@ fun ServicesExplorerScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item {
             Row(
@@ -572,6 +586,7 @@ fun ServicesExplorerScreen(
         items(filteredServices, key = { it.id }) { service ->
             ServiceCatalogCard(
                 service = service,
+                compact = true,
                 onClick = {
                     if (service.isWhatsAppDesk) {
                         openWhatsAppDesk(context, service.name)

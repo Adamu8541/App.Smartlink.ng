@@ -57,20 +57,8 @@ object SecretsConfig {
             return raw
         }
 
-    val developerApiKey: String?
-        get() {
-            val raw = BuildConfig.SMARTLINK_API_KEY.trim()
-            if (raw.isEmpty() || raw.startsWith("YOUR_", ignoreCase = true)) {
-                return null
-            }
-            return raw
-        }
-
     val isSupabaseConfigured: Boolean
         get() = supabaseUrl != null && supabaseAnonKey != null
-
-    val hasDeveloperApiKey: Boolean
-        get() = developerApiKey != null
 
     fun updateRuntimeBackend(customUrl: String?, providersOnly: Boolean) {
         runtimeBackendOverride = customUrl?.let { normalizeBaseUrl(it) }

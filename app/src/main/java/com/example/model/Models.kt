@@ -155,7 +155,10 @@ data class VerificationRecord(
     val status: String = "SUCCESS",
     val providerName: String,
     val createdAt: Long = System.currentTimeMillis(),
-    val photoBase64: String = ""
+    val photoBase64: String = "",
+    val surname: String = "",
+    val firstName: String = "",
+    val middleName: String = ""
 )
 
 @Serializable
@@ -228,18 +231,6 @@ data class VirtualAccountInfo(
     val accountName: String,
     val providerName: String = "SmartLink Banking Gateway",
     val reference: String
-)
-
-@Serializable
-data class DeveloperApiKey(
-    val id: String,
-    val userId: String,
-    val name: String,
-    val prefix: String,
-    val maskedKey: String,
-    val environment: String = "LIVE",
-    val status: String = "ACTIVE",
-    val createdAt: Long = System.currentTimeMillis()
 )
 
 @Serializable

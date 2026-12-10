@@ -132,21 +132,35 @@ fun BillPaymentScreen(
         }
     }
 
-    var selectedPlan by remember { mutableStateOf<BillPlan?>(plansForProvider.firstOrNull()) }
+    var selectedPlan by remember {
+        mutableStateOf<BillPlan?>(
+            if (startCategory == BillCategoryType.DATA) null else plansForProvider.firstOrNull()
+        )
+    }
     var showConfirmDialog by remember { mutableStateOf(false) }
     var pinInput by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var dialogError by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(plansForProvider) {
+    LaunchedEffect(plansForProvider, selectedCategory) {
         val currentId = selectedPlan?.id
-        selectedPlan = plansForProvider.firstOrNull { it.id == currentId } ?: plansForProvider.firstOrNull()
+        selectedPlan = if (selectedCategory == BillCategoryType.DATA) {
+            plansForProvider.firstOrNull { it.id == currentId }
+        } else {
+            plansForProvider.firstOrNull { it.id == currentId } ?: plansForProvider.firstOrNull()
+        }
     }
 
     LaunchedEffect(selectedCategory) {
         validationInfo = null
         errorMessage = null
+        dialogError = null
+        showConfirmDialog = false
         dataTypeFilter = "ALL"
         validityFilter = "ALL"
+        if (selectedCategory == BillCategoryType.DATA) {
+            selectedPlan = null
+        }
         customerId = if (selectedCategory == BillCategoryType.DATA) {
             Formatters.filterNigerianPhoneInput(user?.phoneNumber.orEmpty())
         } else {
@@ -157,8 +171,12 @@ fun BillPaymentScreen(
     LaunchedEffect(selectedCategory, selectedProvider.code) {
         validationInfo = null
         errorMessage = null
+        dialogError = null
         dataTypeFilter = "ALL"
         validityFilter = "ALL"
+        if (selectedCategory == BillCategoryType.DATA) {
+            selectedPlan = null
+        }
         if (selectedCategory != BillCategoryType.ELECTRICITY) {
             isLoadingPlans = true
             availablePlans = viewModel.loadBillPlans(selectedCategory, selectedProvider.code)
@@ -172,6 +190,9 @@ fun BillPaymentScreen(
     } else {
         selectedPlan?.amount ?: 0.0
     }
+    val isBelowElectricityMin = requiresCustomAmount &&
+        customAmountText.isNotBlank() &&
+        effectiveAmount < Formatters.MIN_ELECTRICITY_AMOUNT
     val feeCharge = if (selectedCategory == BillCategoryType.ELECTRICITY || selectedCategory == BillCategoryType.CABLE_TV) 100.0 else 0.0
 
     val customerFieldLabel = when (selectedCategory) {
@@ -319,13 +340,27 @@ fun BillPaymentScreen(
                     OutlinedTextField(
                         value = customerId,
                         onValueChange = { input ->
-                            customerId = when (selectedCategory) {
+                            val filtered = when (selectedCategory) {
                                 BillCategoryType.DATA -> Formatters.filterNigerianPhoneInput(input)
                                 BillCategoryType.ELECTRICITY -> Formatters.filterDigits(input, 13)
                                 BillCategoryType.CABLE_TV, BillCategoryType.EDUCATION -> Formatters.filterDigits(input, 11)
                             }
+                            val changed = filtered != customerId
+                            customerId = filtered
                             validationInfo = null
                             errorMessage = null
+                            if (selectedCategory == BillCategoryType.DATA &&
+                                changed &&
+                                selectedPlan != null &&
+                                Formatters.validateNigerianPhone(filtered).valid &&
+                                !showConfirmDialog
+                            ) {
+                                dialogError = null
+                                pinInput = ""
+                                textToolbar.hide()
+                                focusManager.clearFocus(force = true)
+                                showConfirmDialog = true
+                            }
                         },
                         label = { Text(customerFieldLabel) },
                         supportingText = { Text(customerRuleHint) },
@@ -380,10 +415,22 @@ fun BillPaymentScreen(
                     if (requiresCustomAmount) {
                         OutlinedTextField(
                             value = customAmountText,
-                            onValueChange = { customAmountText = Formatters.filterDigits(it, 7) },
+                            onValueChange = {
+                                customAmountText = Formatters.filterDigits(it, 7)
+                                errorMessage = null
+                            },
                             label = { Text("Amount (₦)") },
-                            placeholder = { Text("e.g. 5000") },
-                            supportingText = { Text("Numbers only") },
+                            placeholder = { Text("Minimum ₦1,000 (e.g. 5000)") },
+                            isError = isBelowElectricityMin,
+                            supportingText = {
+                                Text(
+                                    if (isBelowElectricityMin) {
+                                        "Minimum electricity purchase amount is ₦1,000."
+                                    } else {
+                                        "Minimum ₦1,000 • Numbers only"
+                                    }
+                                )
+                            },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
                             modifier = Modifier
@@ -420,12 +467,39 @@ fun BillPaymentScreen(
         if (!requiresCustomAmount) {
             item {
                 val loadingSuffix = if (isLoadingPlans) " • Syncing live plans..." else ""
-                Text("Select Plan / Bouquet (${plansForProvider.size})$loadingSuffix", style = MaterialTheme.typography.titleSmall)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Select Plan / Bouquet (${plansForProvider.size})$loadingSuffix",
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    if (selectedCategory == BillCategoryType.DATA) {
+                        Text(
+                            text = "Enter a valid 11-digit recipient number and tap any plan to review and confirm purchase.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
             items(plansForProvider, key = { it.id }) { plan ->
                 val isSelected = selectedPlan?.id == plan.id
                 Card(
-                    onClick = { selectedPlan = plan },
+                    onClick = {
+                        selectedPlan = plan
+                        errorMessage = null
+                        if (selectedCategory == BillCategoryType.DATA) {
+                            val phoneCheck = Formatters.validateNigerianPhone(customerId)
+                            if (phoneCheck.valid) {
+                                dialogError = null
+                                pinInput = ""
+                                textToolbar.hide()
+                                focusManager.clearFocus(force = true)
+                                showConfirmDialog = true
+                            } else {
+                                errorMessage = phoneCheck.error
+                            }
+                        }
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("bill_plan_${plan.id}"),
@@ -464,55 +538,74 @@ fun BillPaymentScreen(
             }
         }
 
-        // Pay CTA
-        item {
-            Button(
-                onClick = {
-                    errorMessage = null
-                    val idCheck = Formatters.validateBillCustomerId(selectedCategory, customerId)
-                    if (!idCheck.valid) {
-                        errorMessage = idCheck.error
-                        return@Button
-                    }
-                    if (effectiveAmount <= 0.0) {
-                        errorMessage = "Select a plan or enter an amount greater than ₦0."
-                        return@Button
-                    }
-                    scope.launch {
-                        if (selectedCategory.requiresValidation && validationInfo?.valid != true) {
-                            validationInfo = viewModel.validateCustomer(selectedCategory, selectedProvider, customerId)
-                            if (validationInfo?.valid != true) {
-                                errorMessage = validationInfo?.errorMessage ?: "Please validate customer ID first."
-                                return@launch
+        // Pay CTA (omitted for Data purchases, which auto-start with confirmation/PIN)
+        if (selectedCategory != BillCategoryType.DATA) {
+            item {
+                Button(
+                    onClick = {
+                        errorMessage = null
+                        val idCheck = Formatters.validateBillCustomerId(selectedCategory, customerId)
+                        if (!idCheck.valid) {
+                            errorMessage = idCheck.error
+                            return@Button
+                        }
+                        if (effectiveAmount <= 0.0) {
+                            errorMessage = "Select a plan or enter an amount greater than ₦0."
+                            return@Button
+                        }
+                        if (selectedCategory == BillCategoryType.ELECTRICITY) {
+                            val elecCheck = Formatters.validateElectricityAmount(effectiveAmount)
+                            if (!elecCheck.valid) {
+                                errorMessage = elecCheck.error
+                                return@Button
                             }
                         }
-                        textToolbar.hide()
-                        focusManager.clearFocus(force = true)
-                        showConfirmDialog = true
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("bill_review_pay_button")
-            ) {
-                Icon(Icons.Default.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Proceed to Pay ${Formatters.formatNaira(effectiveAmount + feeCharge)}")
+                        scope.launch {
+                            if (selectedCategory.requiresValidation && validationInfo?.valid != true) {
+                                validationInfo = viewModel.validateCustomer(selectedCategory, selectedProvider, customerId)
+                                if (validationInfo?.valid != true) {
+                                    errorMessage = validationInfo?.errorMessage ?: "Please validate customer ID first."
+                                    return@launch
+                                }
+                            }
+                            dialogError = null
+                            pinInput = ""
+                            textToolbar.hide()
+                            focusManager.clearFocus(force = true)
+                            showConfirmDialog = true
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("bill_review_pay_button")
+                ) {
+                    Icon(Icons.Default.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Proceed to Pay ${Formatters.formatNaira(effectiveAmount + feeCharge)}")
+                }
+                Spacer(Modifier.height(14.dp))
             }
-            Spacer(Modifier.height(14.dp))
+        } else {
+            item {
+                Spacer(Modifier.height(14.dp))
+            }
         }
     }
 
     if (showConfirmDialog) {
         val activeUser = user
+        val requiresPin = activeUser?.pinRequiredForTransactions == true && activeUser.hasTransactionPin
         AlertDialog(
             onDismissRequest = {
                 textToolbar.hide()
                 focusManager.clearFocus(force = true)
+                dialogError = null
                 showConfirmDialog = false
             },
-            title = { Text("Confirm Bill Payment") },
+            title = {
+                Text(if (selectedCategory == BillCategoryType.DATA) "Confirm Data Purchase" else "Confirm Bill Payment")
+            },
             text = {
                 ProvideSafeTextToolbar {
                     val dialogFocusManager = LocalFocusManager.current
@@ -533,11 +626,14 @@ fun BillPaymentScreen(
                             color = MaterialTheme.colorScheme.primary
                         )
 
-                        if (activeUser?.pinRequiredForTransactions == true && activeUser.hasTransactionPin) {
+                        if (requiresPin) {
                             Spacer(Modifier.height(4.dp))
                             OutlinedTextField(
                                 value = pinInput,
-                                onValueChange = { pinInput = Formatters.filterDigits(it, 4) },
+                                onValueChange = {
+                                    pinInput = Formatters.filterDigits(it, 4)
+                                    dialogError = null
+                                },
                                 label = { Text("Enter 4-Digit Transaction PIN") },
                                 supportingText = { Text("${pinInput.length}/4 digits • Numbers only") },
                                 visualTransformation = PasswordVisualTransformation(),
@@ -546,6 +642,20 @@ fun BillPaymentScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("bill_confirm_pin_input")
+                            )
+                        } else if (selectedCategory == BillCategoryType.DATA) {
+                            Text(
+                                text = "Verify the recipient phone number and bundle above before confirming to avoid accidental purchases.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        if (!dialogError.isNullOrBlank()) {
+                            Text(
+                                text = dialogError.orEmpty(),
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall
                             )
                         }
                     }
@@ -559,8 +669,16 @@ fun BillPaymentScreen(
             },
             confirmButton = {
                 Button(
-                    enabled = !isBusy,
+                    enabled = !isBusy && (!requiresPin || pinInput.length == 4),
                     onClick = {
+                        dialogError = null
+                        if (requiresPin) {
+                            val pinCheck = Formatters.validatePin(pinInput)
+                            if (!pinCheck.valid) {
+                                dialogError = pinCheck.error
+                                return@Button
+                            }
+                        }
                         textToolbar.hide()
                         focusManager.clearFocus(force = true)
                         scope.launch {
@@ -574,10 +692,17 @@ fun BillPaymentScreen(
                                 pinInput = pinInput
                             ).onSuccess {
                                 showConfirmDialog = false
+                                dialogError = null
                                 pinInput = ""
-                            }.onFailure {
-                                errorMessage = it.message
-                                showConfirmDialog = false
+                            }.onFailure { err ->
+                                val msg = err.message ?: "Payment failed."
+                                if (msg.contains("PIN", ignoreCase = true)) {
+                                    dialogError = msg
+                                } else {
+                                    errorMessage = msg
+                                    dialogError = null
+                                    showConfirmDialog = false
+                                }
                             }
                         }
                     },
@@ -591,6 +716,7 @@ fun BillPaymentScreen(
                     onClick = {
                         textToolbar.hide()
                         focusManager.clearFocus(force = true)
+                        dialogError = null
                         showConfirmDialog = false
                     },
                     modifier = Modifier.testTag("bill_confirm_cancel_button")

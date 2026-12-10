@@ -47,7 +47,7 @@ object LegalCatalog {
                     title = "3. Security & Data Retention",
                     paragraphs = listOf(
                         "All wallet ledger records and verification receipts carry tamper-evident SmartLink reference hashes and scannable verification QR codes.",
-                        "You may request account review or deletion at Smartlinkcomputerbusiness@gmail.com."
+                        "You may request account review or deletion at support@smartlinkng.com.ng."
                     )
                 )
             )
@@ -116,24 +116,24 @@ object LegalCatalog {
             lastUpdated = "December 09, 2026",
             highlights = listOf(
                 "Invalid or wrong NIN/BVN ('No Record Found') deducts ₦50 instead of full slip/card price",
-                "Identro-to-Lumiid automatic failover runs ONLY on provider downtime, never on invalid IDs",
-                "Zero deduction if both verification providers are unreachable",
+                "Automatic backup failover runs ONLY on service downtime, never on invalid IDs",
+                "Zero deduction if identity verification service is unreachable",
                 "Automatic wallet refund when a VTU or utility bill provider fails"
             ),
             sections = listOf(
                 LegalSection(
                     title = "1. Invalid or Non-Existent NIN / BVN Queries (₦50 Fee)",
                     paragraphs = listOf(
-                        "When you submit an invalid or wrong 11-digit NIN or BVN and the primary provider returns 'Record Not Found' or 'Invalid ID', the system immediately halts without contacting backup providers.",
+                        "When you submit an invalid or wrong 11-digit NIN or BVN and the registry returns 'Record Not Found' or 'Invalid ID', the system immediately halts without retrying backup channels.",
                         "In such cases, you are charged a ₦50 verification attempt fee rather than the full slip or card generation price (e.g., ₦180 / ₦200)."
                     ),
                     callout = "Invalid NIN or BVN lookup ('No Record Found') deducts ₦50 only — never the full slip or card fee."
                 ),
                 LegalSection(
-                    title = "2. Provider Failover & Failed Transactions",
+                    title = "2. Service Failover & Failed Transactions",
                     paragraphs = listOf(
-                        "If the primary identity provider (Identro) is unreachable or experiencing gateway issues, SmartLink NG automatically checks the backup provider (Lumiid) so your verification succeeds without failing.",
-                        "If both providers are unreachable, no wallet deduction is made. Successfully queried records, generated slips/cards, and VTU data/bills follow standard instant settlement rules."
+                        "If the primary verification channel is unreachable or experiencing downtime, SmartLink NG automatically routes through a backup channel so your verification succeeds without failing.",
+                        "If the verification service is completely unreachable, no wallet deduction is made. Successfully queried records, generated slips/cards, and VTU data/bills follow standard instant settlement rules."
                     )
                 )
             )
@@ -167,20 +167,21 @@ object LegalCatalog {
             title = "Platform Security & Anti-Fraud Policy",
             shortTitle = "Security Policy",
             category = "SECURITY_USE",
-            summary = "Details transaction PIN security, developer API key management, QR receipt verification, and acceptable use enforcement.",
-            version = "2.0.0 (Active)",
-            lastUpdated = "October 01, 2026",
+            summary = "Details transaction PIN security, OTP-verified credential updates, session timeout protection, QR receipt verification, and acceptable use enforcement.",
+            version = "2.1.0 (Active)",
+            lastUpdated = "December 10, 2026",
             highlights = listOf(
-                "4-digit Transaction PIN & Developer Bearer Key controls",
+                "4-digit Transaction PIN & Email OTP verification controls",
+                "Automatic inactivity & background session timeout",
                 "Cryptographically signed verification QR seals",
                 "Zero tolerance for unauthorized scraping or abuse"
             ),
             sections = listOf(
                 LegalSection(
-                    title = "1. Account & API Security",
+                    title = "1. Account & Session Security",
                     paragraphs = listOf(
-                        "Users are responsible for safeguarding their account passwords, 4-digit transaction PINs, and generated Developer API keys.",
-                        "Report suspicious activity immediately to Smartlinkcomputerbusiness@gmail.com or +234 808 549 0982."
+                        "Users are responsible for safeguarding their account passwords, 4-digit transaction PINs, and email verification OTP codes.",
+                        "Report suspicious activity immediately to support@smartlinkng.com.ng or +234 808 549 0982."
                     )
                 )
             )

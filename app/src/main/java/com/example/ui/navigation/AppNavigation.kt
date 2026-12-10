@@ -169,6 +169,16 @@ fun AppNavigation(viewModel: SmartLinkViewModel) {
         currentDest?.hasRoute<Route.ForgotPassword>() == true
     val showAppChrome = currentUser != null && !isAuthFlowRoute
 
+    LaunchedEffect(currentUser, isAuthFlowRoute) {
+        if (currentUser == null && currentDest != null && !isAuthFlowRoute) {
+            textToolbar.hide()
+            focusManager.clearFocus(force = true)
+            navController.navigate(Route.Landing) {
+                popUpTo(0) { inclusive = true }
+            }
+        }
+    }
+
     val navigateTopLevel: (Route) -> Unit = { target ->
         textToolbar.hide()
         focusManager.clearFocus(force = true)

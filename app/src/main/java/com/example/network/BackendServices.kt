@@ -276,6 +276,30 @@ interface SmartLinkBackendApi {
     @POST("api/auth/reset-password")
     suspend fun resetPasswordWithOtp(@Body body: ResetPasswordOtpRequest): Response<JsonObject>
 
+    @POST("api/auth/security-otp")
+    suspend fun requestSecurityOtp(
+        @Header("Authorization") bearer: String?,
+        @Header("x-user-id") userIdHeader: String,
+        @Body body: SecurityOtpRequest
+    ): Response<JsonObject>
+
+    @POST("api/auth/verify-otp")
+    suspend fun verifyOtp(@Body body: VerifyOtpRequest): Response<JsonObject>
+
+    @POST("api/auth/transaction-pin")
+    suspend fun setTransactionPinWithOtp(
+        @Header("Authorization") bearer: String?,
+        @Header("x-user-id") userIdHeader: String,
+        @Body body: SetTransactionPinOtpRequest
+    ): Response<JsonObject>
+
+    @POST("api/auth/set-pin")
+    suspend fun setPinAltWithOtp(
+        @Header("Authorization") bearer: String?,
+        @Header("x-user-id") userIdHeader: String,
+        @Body body: SetTransactionPinOtpRequest
+    ): Response<JsonObject>
+
     @POST("api/auth/sync-supabase-user")
     suspend fun syncSupabaseUser(
         @Header("Authorization") bearer: String?,
@@ -301,12 +325,6 @@ interface SmartLinkBackendApi {
         @Header("Authorization") bearer: String?,
         @Header("x-user-id") userIdHeader: String,
         @Path("userId") userId: String
-    ): Response<JsonObject>
-
-    @GET("api/v1/wallet/balance")
-    suspend fun getWalletBalance(
-        @Header("Authorization") bearer: String,
-        @Header("x-api-key") apiKeyHeader: String? = null
     ): Response<JsonObject>
 
     @GET("api/wallet/virtual-account/{userId}")
@@ -345,8 +363,7 @@ interface SmartLinkBackendApi {
 
     @POST("api/v1/wallet/virtual-account")
     suspend fun getOrCreateVirtualAccount(
-        @Header("Authorization") bearer: String,
-        @Header("x-api-key") apiKeyHeader: String? = null
+        @Header("Authorization") bearer: String
     ): Response<JsonObject>
 
     @GET("api/user-history/{userId}")
@@ -471,7 +488,7 @@ interface SmartLinkBackendApi {
         @Path("reference") reference: String
     ): Response<JsonObject>
 
-    // Identity & KYB Verification endpoints (Live SmartLink Render engine + Developer v1)
+    // Identity & KYB Verification endpoints (Live SmartLink Render engine + User Session)
     @POST("api/verify/engine")
     suspend fun verifyIdentityEngine(
         @Header("Authorization") bearer: String?,
@@ -484,15 +501,6 @@ interface SmartLinkBackendApi {
         @Header("Authorization") bearer: String?,
         @Header("x-user-id") userIdHeader: String,
         @Body body: CacServiceVerifyRequest
-    ): Response<JsonObject>
-
-    @POST("api/v1/nin/verify")
-    suspend fun verifyNin(
-        @Header("Authorization") bearer: String,
-        @Header("X-Idempotency-Key") idempotencyKey: String,
-        @Body body: NinVerifyApiRequest,
-        @Header("x-user-id") userIdHeader: String? = null,
-        @Header("x-api-key") apiKeyHeader: String? = null
     ): Response<JsonObject>
 
     @POST("api/nin/verify")
@@ -511,23 +519,6 @@ interface SmartLinkBackendApi {
         @Header("x-user-id") userIdHeader: String? = null
     ): Response<JsonObject>
 
-    @POST("api/v1/vnin/verify")
-    suspend fun verifyVnin(
-        @Header("Authorization") bearer: String,
-        @Header("X-Idempotency-Key") idempotencyKey: String,
-        @Body body: VninVerifyApiRequest,
-        @Header("x-api-key") apiKeyHeader: String? = null
-    ): Response<JsonObject>
-
-    @POST("api/v1/bvn/verify")
-    suspend fun verifyBvn(
-        @Header("Authorization") bearer: String,
-        @Header("X-Idempotency-Key") idempotencyKey: String,
-        @Body body: BvnVerifyApiRequest,
-        @Header("x-user-id") userIdHeader: String? = null,
-        @Header("x-api-key") apiKeyHeader: String? = null
-    ): Response<JsonObject>
-
     @POST("api/bvn/verify")
     suspend fun verifyBvnUserSession(
         @Header("Authorization") bearer: String?,
@@ -542,15 +533,6 @@ interface SmartLinkBackendApi {
         @Header("X-Idempotency-Key") idempotencyKey: String,
         @Body body: BvnVerifyApiRequest,
         @Header("x-user-id") userIdHeader: String? = null
-    ): Response<JsonObject>
-
-    @POST("api/v1/cac/verify")
-    suspend fun verifyCac(
-        @Header("Authorization") bearer: String,
-        @Header("X-Idempotency-Key") idempotencyKey: String,
-        @Body body: CacVerifyApiRequest,
-        @Header("x-user-id") userIdHeader: String? = null,
-        @Header("x-api-key") apiKeyHeader: String? = null
     ): Response<JsonObject>
 
     @POST("api/cac/verify")
@@ -569,36 +551,12 @@ interface SmartLinkBackendApi {
         @Header("x-user-id") userIdHeader: String? = null
     ): Response<JsonObject>
 
-    @POST("api/v1/tin/verify")
-    suspend fun verifyTin(
-        @Header("Authorization") bearer: String,
-        @Header("X-Idempotency-Key") idempotencyKey: String,
-        @Body body: TinVerifyApiRequest,
-        @Header("x-api-key") apiKeyHeader: String? = null
-    ): Response<JsonObject>
-
-    @POST("api/v1/bank/resolve")
-    suspend fun resolveBank(
-        @Header("Authorization") bearer: String,
-        @Header("X-Idempotency-Key") idempotencyKey: String,
-        @Body body: BankResolveApiRequest,
-        @Header("x-api-key") apiKeyHeader: String? = null
-    ): Response<JsonObject>
-
     @Streaming
     @POST("api/slips/generate-overlay-pdf")
     suspend fun generateOverlaySlipPdf(
         @Header("Authorization") bearer: String?,
         @Header("x-user-id") userIdHeader: String,
         @Body body: SlipOverlayPdfRequest
-    ): Response<ResponseBody>
-
-    @Streaming
-    @GET("api/v1/slips/{slipId}/pdf")
-    suspend fun downloadSlipPdf(
-        @Header("Authorization") bearer: String,
-        @Path("slipId") slipId: String,
-        @Header("x-api-key") apiKeyHeader: String? = null
     ): Response<ResponseBody>
 
     @Streaming
@@ -645,15 +603,6 @@ interface SmartLinkBackendApi {
         @Body body: ServicesEducationApiRequest
     ): Response<JsonObject>
 
-    @POST("api/v1/vtu/data")
-    suspend fun purchaseData(
-        @Header("Authorization") bearer: String,
-        @Header("X-Idempotency-Key") idempotencyKey: String,
-        @Body body: DataPurchaseApiRequest,
-        @Header("x-api-key") apiKeyHeader: String? = null,
-        @Header("x-user-id") userIdHeader: String? = null
-    ): Response<JsonObject>
-
     @POST("api/vtu/data")
     suspend fun purchaseDataUserSession(
         @Header("Authorization") bearer: String?,
@@ -662,27 +611,10 @@ interface SmartLinkBackendApi {
         @Header("x-user-id") userIdHeader: String? = null
     ): Response<JsonObject>
 
-    @POST("api/v1/bills/electricity/verify")
-    suspend fun verifyElectricityMeter(
-        @Header("Authorization") bearer: String,
-        @Body body: ElectricityVerifyApiRequest,
-        @Header("x-api-key") apiKeyHeader: String? = null,
-        @Header("x-user-id") userIdHeader: String? = null
-    ): Response<JsonObject>
-
     @POST("api/bills/electricity/verify")
     suspend fun verifyElectricityMeterUserSession(
         @Header("Authorization") bearer: String?,
         @Body body: ElectricityVerifyApiRequest,
-        @Header("x-user-id") userIdHeader: String? = null
-    ): Response<JsonObject>
-
-    @POST("api/v1/bills/electricity/pay")
-    suspend fun payElectricity(
-        @Header("Authorization") bearer: String,
-        @Header("X-Idempotency-Key") idempotencyKey: String,
-        @Body body: ElectricityPayApiRequest,
-        @Header("x-api-key") apiKeyHeader: String? = null,
         @Header("x-user-id") userIdHeader: String? = null
     ): Response<JsonObject>
 
@@ -694,27 +626,10 @@ interface SmartLinkBackendApi {
         @Header("x-user-id") userIdHeader: String? = null
     ): Response<JsonObject>
 
-    @POST("api/v1/bills/cable/verify")
-    suspend fun verifyCableSmartcard(
-        @Header("Authorization") bearer: String,
-        @Body body: CableVerifyApiRequest,
-        @Header("x-api-key") apiKeyHeader: String? = null,
-        @Header("x-user-id") userIdHeader: String? = null
-    ): Response<JsonObject>
-
     @POST("api/bills/cable/verify")
     suspend fun verifyCableSmartcardUserSession(
         @Header("Authorization") bearer: String?,
         @Body body: CableVerifyApiRequest,
-        @Header("x-user-id") userIdHeader: String? = null
-    ): Response<JsonObject>
-
-    @POST("api/v1/bills/cable/pay")
-    suspend fun payCable(
-        @Header("Authorization") bearer: String,
-        @Header("X-Idempotency-Key") idempotencyKey: String,
-        @Body body: CablePayApiRequest,
-        @Header("x-api-key") apiKeyHeader: String? = null,
         @Header("x-user-id") userIdHeader: String? = null
     ): Response<JsonObject>
 
@@ -726,7 +641,7 @@ interface SmartLinkBackendApi {
         @Header("x-user-id") userIdHeader: String? = null
     ): Response<JsonObject>
 
-    // Manual Services & Developer Keys
+    // Manual Services
     @POST("api/manual-services/submit")
     suspend fun submitManualServicePrimary(
         @Header("Authorization") bearer: String?,
@@ -738,26 +653,6 @@ interface SmartLinkBackendApi {
     suspend fun submitManualService(
         @Header("Authorization") bearer: String,
         @Body body: ManualServiceApiRequest,
-        @Header("x-user-id") userIdHeader: String? = null
-    ): Response<JsonObject>
-
-    @GET("api/developer/keys")
-    suspend fun listDeveloperKeys(
-        @Header("Authorization") bearer: String,
-        @Header("x-user-id") userIdHeader: String? = null
-    ): Response<JsonObject>
-
-    @POST("api/developer/keys")
-    suspend fun createDeveloperKey(
-        @Header("Authorization") bearer: String,
-        @Body body: CreateApiKeyRequest,
-        @Header("x-user-id") userIdHeader: String? = null
-    ): Response<JsonObject>
-
-    @DELETE("api/developer/keys/{id}")
-    suspend fun revokeDeveloperKey(
-        @Header("Authorization") bearer: String,
-        @Path("id") id: String,
         @Header("x-user-id") userIdHeader: String? = null
     ): Response<JsonObject>
 }

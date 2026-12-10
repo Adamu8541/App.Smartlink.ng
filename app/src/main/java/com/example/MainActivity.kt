@@ -28,4 +28,24 @@ class MainActivity : FragmentActivity() {
             }
         }
     }
+
+    override fun onStart() {
+        super.onStart()
+        viewModel.checkSessionTimeout()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.onForegroundResume()
+    }
+
+    override fun onStop() {
+        viewModel.persistActivityOnBackground()
+        super.onStop()
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        viewModel.recordUserActivity()
+    }
 }

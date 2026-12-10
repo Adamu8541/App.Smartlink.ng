@@ -83,7 +83,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -92,7 +91,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.example.R
 import com.example.model.ServiceCategory
 import com.example.model.ServiceItem
 import com.example.model.TransactionStatus
@@ -126,28 +124,6 @@ fun openWhatsAppDesk(context: Context, topic: String) {
     val message = Uri.encode("Hello SmartLink NG Desk, I would like assistance with: $topic")
     val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/2348085490982?text=$message"))
     context.startActivity(intent)
-}
-
-@Composable
-fun SmartLinkLogoMark(
-    modifier: Modifier = Modifier,
-    compact: Boolean = false
-) {
-    Surface(
-        modifier = modifier,
-        color = Color.White,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
-    ) {
-        Image(
-            painter = painterResource(id = R.drawable.ic_smartlink_logo),
-            contentDescription = "SmartLink Nigeria Official Logo",
-            contentScale = ContentScale.Fit,
-            modifier = Modifier
-                .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = if (compact) 4.dp else 6.dp)
-                .height(if (compact) 30.dp else 38.dp)
-        )
-    }
 }
 
 @Composable
@@ -270,7 +246,8 @@ fun QrCodeCard(
 fun ServiceCatalogCard(
     service: ServiceItem,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
 ) {
     Card(
         onClick = onClick,
@@ -284,15 +261,40 @@ fun ServiceCatalogCard(
         val isComingSoon = service.badge.equals("Coming Soon", ignoreCase = true) ||
             service.actionLabel.equals("Coming Soon", ignoreCase = true)
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.padding(if (compact) 11.dp else 16.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                ServiceIconBox(service = service)
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ServiceIconBox(service = service, size = if (compact) 34.dp else 44.dp)
+                    if (compact) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = service.name,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = service.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
                 val badgeLabel = service.badge ?: if (service.isWhatsAppDesk) "Desk" else service.processingTime
                 Surface(
                     color = when {
@@ -310,26 +312,31 @@ fun ServiceCatalogCard(
                             service.isWhatsAppDesk -> NimcGreen
                             else -> MaterialTheme.colorScheme.onPrimaryContainer
                         },
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        modifier = Modifier.padding(
+                            horizontal = if (compact) 8.dp else 10.dp,
+                            vertical = if (compact) 2.dp else 4.dp
+                        )
                     )
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = service.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = service.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+            if (!compact) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = service.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = service.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
@@ -354,7 +361,7 @@ fun ServiceCatalogCard(
                 }
                 Text(
                     text = priceText,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = if (compact) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleSmall,
                     color = if (isComingSoon) AmberAccent else MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.Bold
                 )
@@ -404,7 +411,11 @@ fun TransactionReceiptDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    SmartLinkLogoMark(compact = true)
+                    Text(
+                        text = "Official Receipt",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
                     IconButton(
                         onClick = onDismiss,
                         modifier = Modifier.testTag("close_receipt_button")
@@ -650,11 +661,32 @@ fun VerificationSlipDialog(
         else -> NavyDeep
     }
     val portraitBitmap = remember(record.photoBase64) {
-        val clean = record.photoBase64.substringAfter("base64,", record.photoBase64).trim()
+        val raw = record.photoBase64.trim()
+            .removeSurrounding("\"")
+            .replace("\\/", "/")
+            .replace("\\n", "")
+            .replace("\\r", "")
+        val clean = raw.substringAfter("base64,", raw)
+            .replace("\\s+".toRegex(), "")
+            .replace('-', '+')
+            .replace('_', '/')
         if (clean.isEmpty()) null else runCatching {
-            val bytes = android.util.Base64.decode(clean, android.util.Base64.DEFAULT)
+            val rem = clean.length % 4
+            val padded = if (rem == 0) clean else clean + "=".repeat(4 - rem)
+            val bytes = android.util.Base64.decode(padded, android.util.Base64.DEFAULT)
             android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
         }.getOrNull()
+    }
+    val isNinPremiumCard = !isBvn && isCardSlip
+    val ninPremiumNames = remember(isNinPremiumCard, record.surname, record.firstName, record.middleName, record.fullName) {
+        if (isNinPremiumCard) {
+            Formatters.resolveOverlayNames(
+                surname = record.surname,
+                firstName = record.firstName,
+                otherName = record.middleName,
+                fullName = record.fullName
+            )
+        } else null
     }
     val groupedId = remember(record.verifiedId) {
         val d = record.verifiedId.filter { it.isDigit() }
@@ -810,12 +842,29 @@ fun VerificationSlipDialog(
                                     }
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = record.fullName,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = NavyDeep,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                    if (ninPremiumNames != null) {
+                                        Text(
+                                            text = ninPremiumNames.topSurnameLine.ifBlank { record.fullName },
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = NavyDeep,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        if (ninPremiumNames.givenNamesLine.isNotBlank()) {
+                                            Text(
+                                                text = ninPremiumNames.givenNamesLine,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = NavyDeep,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    } else {
+                                        Text(
+                                            text = record.fullName,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = NavyDeep,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
                                     Text(
                                         text = "${if (isBvn) "BVN" else "NIN"}: $groupedId",
                                         fontFamily = JetBrainsMonoFontFamily,
@@ -839,7 +888,6 @@ fun VerificationSlipDialog(
                             SlipField("Phone", record.phoneNumber)
                             SlipField("State / LGA", "${record.stateOfOrigin} / ${record.lga}")
                             SlipField("Address", record.address)
-                            SlipField("Gateway", record.providerName)
 
                             Box(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1023,7 +1071,11 @@ fun DownloadedSlipActionModal(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    SmartLinkLogoMark(compact = true)
+                    Text(
+                        text = "Verification Document",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
                     IconButton(
                         onClick = onDismiss,
                         modifier = Modifier.testTag("close_downloaded_slip_modal")

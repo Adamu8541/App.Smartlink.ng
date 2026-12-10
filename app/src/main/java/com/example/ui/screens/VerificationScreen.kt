@@ -599,7 +599,7 @@ fun VerificationScreen(
                         val activeStep = vmStepIndex.coerceIn(1, 3)
                         val stepText = when (activeStep) {
                             1 -> "Step 1/3: Validating input format & wallet funds..."
-                            2 -> "Step 2/3: Querying verification gateway (Identro / Lumiid)..."
+                            2 -> "Step 2/3: Verifying identity record securely..."
                             else -> "Step 3/3: Overlaying data & portrait and downloading PDF..."
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

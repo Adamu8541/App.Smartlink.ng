@@ -229,7 +229,11 @@ object PdfExportHelper {
     }
 
     private fun decodePortraitBitmap(photoBase64: String): Bitmap? {
-        val raw = photoBase64.trim().removeSurrounding("\"")
+        val raw = photoBase64.trim()
+            .removeSurrounding("\"")
+            .replace("\\/", "/")
+            .replace("\\n", "")
+            .replace("\\r", "")
         if (raw.isEmpty()) return null
         val afterPrefix = raw.substringAfter("base64,", raw)
             .replace("\\s+".toRegex(), "")
@@ -296,7 +300,7 @@ object PdfExportHelper {
             else -> drawBvnSlipOverlay(canvas, record, portrait, qrBitmap)
         }
 
-        drawFooter(canvas, "SmartLink NG (${record.providerName}) • Ref: ${record.reference} • +234 808 549 0982")
+        drawFooter(canvas, "SmartLink NG • Ref: ${record.reference} • +234 808 549 0982 • support@smartlinkng.com.ng")
         document.finishPage(page)
         return document
     }
@@ -310,8 +314,14 @@ object PdfExportHelper {
         val nimcGreen = Color.rgb(0, 114, 63)
         val deepInk = Color.rgb(15, 23, 42)
         val mutedInk = Color.rgb(71, 85, 105)
-        val (surname, firstName, middleName) = splitFullName(record.fullName)
-        val givenNames = listOf(firstName, middleName).filter { it.isNotBlank() }.joinToString(", ")
+        val names = Formatters.resolveOverlayNames(
+            surname = record.surname,
+            firstName = record.firstName,
+            otherName = record.middleName,
+            fullName = record.fullName
+        )
+        val surname = names.topSurnameLine
+        val givenNames = names.givenNamesLine
 
         // Top Institutional Header Banner
         canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), 74f, Paint().apply { color = nimcGreen })
@@ -362,7 +372,9 @@ object PdfExportHelper {
         canvas.drawText(ellipsizeToWidth(surname, valPaint, 195f), colX, cardTop + 109f, valPaint)
 
         canvas.drawText("GIVEN NAMES/PRENOMS", colX, cardTop + 136f, labelPaint)
-        canvas.drawText(ellipsizeToWidth(givenNames.ifBlank { surname }, valPaint, 195f), colX, cardTop + 153f, valPaint)
+        if (givenNames.isNotBlank()) {
+            canvas.drawText(ellipsizeToWidth(givenNames, valPaint, 195f), colX, cardTop + 153f, valPaint)
+        }
 
         canvas.drawText("DATE OF BIRTH", colX, cardTop + 180f, labelPaint)
         canvas.drawText(record.dateOfBirth, colX, cardTop + 197f, valPaint)
@@ -483,7 +495,7 @@ object PdfExportHelper {
         }
         drawWrappedText(
             canvas,
-            "Note: This verified NINS slip was retrieved via SmartLink NG (${record.providerName}) with explicit NDPA 2023 owner consent. Phone: ${record.phoneNumber} | DOB: ${record.dateOfBirth}.",
+            "Note: This verified NINS slip was retrieved via SmartLink NG with explicit NDPA 2023 owner consent. Phone: ${record.phoneNumber} | DOB: ${record.dateOfBirth}.",
             boxLeft + 152f,
             boxTop + 286f,
             boxRight - boxLeft - 172f,
@@ -542,8 +554,7 @@ object PdfExportHelper {
             "Date of Birth" to record.dateOfBirth,
             "Gender" to record.gender,
             "State / LGA" to "${record.stateOfOrigin} / ${record.lga}",
-            "Address" to record.address,
-            "Gateway" to record.providerName
+            "Address" to record.address
         )
 
         val borderPaint = Paint().apply { color = Color.rgb(148, 163, 184); style = Paint.Style.STROKE; strokeWidth = 1f }
@@ -698,7 +709,7 @@ object PdfExportHelper {
         canvas.drawText("DISCLAIMER & NDPA 2023 VERIFICATION NOTICE", left + 22f, top + 54f, valuePaint)
         drawWrappedText(
             canvas = canvas,
-            text = "Generated via SmartLink NG (${record.providerName}) with explicit NDPA 2023 owner consent. Tracking: ${record.trackingId} • Phone: ${record.phoneNumber} • Address: ${record.address}. Verify authenticity via QR Reference ${record.reference}.",
+            text = "Generated via SmartLink NG with explicit NDPA 2023 owner consent. Tracking: ${record.trackingId} • Phone: ${record.phoneNumber} • Address: ${record.address}. Verify authenticity via QR Reference ${record.reference}.",
             x = left + 22f,
             startY = top + 78f,
             maxWidth = (right - left) - 44f,
@@ -812,7 +823,6 @@ object PdfExportHelper {
             add("Total Settled" to Formatters.formatNaira(transaction.amount + transaction.fee, true))
             add("Balance Before" to Formatters.formatNaira(transaction.balanceBefore, true))
             add("Balance After" to Formatters.formatNaira(transaction.balanceAfter, true))
-            add("Execution Portal" to transaction.portal)
         }
 
         val dividerPaint = Paint().apply {
@@ -842,7 +852,7 @@ object PdfExportHelper {
             canvas.drawText("Scan QR to verify receipt authenticity", qrLeft - 24f, qrTop + qrSize + 16f, labelPaint)
         }
 
-        drawFooter(canvas, "Smart Link Computer Business (CAC RC 9347502) • +234 808 549 0982 • Smartlinkcomputerbusiness@gmail.com")
+        drawFooter(canvas, "Smart Link Computer Business (CAC RC 9347502) • +234 808 549 0982 • support@smartlinkng.com.ng")
         document.finishPage(page)
         return document
     }

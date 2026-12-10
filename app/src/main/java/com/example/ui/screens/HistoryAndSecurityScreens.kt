@@ -27,16 +27,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Gavel
-import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -80,7 +79,6 @@ import com.example.model.TransactionType
 import com.example.model.VerificationType
 import com.example.ui.SmartLinkViewModel
 import com.example.ui.components.WalletBalancePill
-import com.example.ui.components.copyToClipboard
 import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.BlueAccent
 import com.example.ui.theme.CrimsonError
@@ -235,7 +233,7 @@ fun HistoryScreen(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "Auto-Retention: History older than 24 hours is automatically purged from Turso, Supabase, and device cache.",
+                        text = "Auto-Retention: History older than 24 hours is automatically purged from cloud records and device cache.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -547,25 +545,25 @@ fun SecurityScreen(
     val context = LocalContext.current
     val user by viewModel.currentUser.collectAsStateWithLifecycle()
     val hideBalance by viewModel.hideBalance.collectAsStateWithLifecycle()
-    val apiKeys by viewModel.apiKeys.collectAsStateWithLifecycle()
     val isDarkMode by viewModel.isDarkMode.collectAsStateWithLifecycle()
-    val newlyCreatedKey by viewModel.newlyGeneratedApiKey.collectAsStateWithLifecycle()
     val biometricEnabled by viewModel.biometricEnabled.collectAsStateWithLifecycle()
     val biometricSavedEmail by viewModel.biometricSavedEmail.collectAsStateWithLifecycle()
-    val activeLiveApiKeyMask by viewModel.activeLiveApiKeyMask.collectAsStateWithLifecycle()
+    val sessionTimeoutMinutes by viewModel.sessionTimeoutMinutes.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val activeUser = user ?: return
 
     val biometricCapability = BiometricAuthHelper.getCapability(context)
     val scope = rememberCoroutineScope()
 
-    var phoneInput by remember(activeUser.phoneNumber) { mutableStateOf(activeUser.phoneNumber) }
-    var emailInput by remember(activeUser.email) { mutableStateOf(activeUser.email) }
+    var securityTabIndex by remember { mutableIntStateOf(0) } // 0 = Set/Change PIN, 1 = Change Password
+    var otpCodeInput by remember { mutableStateOf("") }
+    var otpSentBanner by remember { mutableStateOf<String?>(null) }
     var newPinInput by remember { mutableStateOf("") }
+    var confirmPinInput by remember { mutableStateOf("") }
     var newPasswordInput by remember { mutableStateOf("") }
-    var apiKeyName by remember { mutableStateOf("") }
-    var apiKeyEnv by remember { mutableStateOf("LIVE") }
-    var existingLiveApiKeyInput by remember { mutableStateOf("") }
+    var confirmPasswordInput by remember { mutableStateOf("") }
+    var securityFormError by remember { mutableStateOf<String?>(null) }
+    var securityFormSuccess by remember { mutableStateOf<String?>(null) }
     var showSignOutConfirm by remember { mutableStateOf(false) }
     var showBiometricPasswordDialog by remember { mutableStateOf(false) }
     var showEnrollDeviceDialog by remember { mutableStateOf(false) }
@@ -699,7 +697,7 @@ fun SecurityScreen(
                         }
                         Switch(
                             checked = activeUser.pinRequiredForTransactions,
-                            onCheckedChange = { viewModel.updateSecurity(togglePinRequired = it) },
+                            onCheckedChange = { viewModel.updatePinRequired(it) },
                             modifier = Modifier.testTag("security_pin_required_switch")
                         )
                     }
@@ -763,11 +761,46 @@ fun SecurityScreen(
                             modifier = Modifier.testTag("security_biometric_switch")
                         )
                     }
+                    HorizontalDivider()
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Schedule,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text("Session Auto-Logout Timeout", style = MaterialTheme.typography.titleSmall)
+                        }
+                        Text(
+                            text = "Automatically signs you out after $sessionTimeoutMinutes minute(s) (${sessionTimeoutMinutes * 60} seconds) of inactivity or when the app is minimized/exited.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            viewModel.supportedTimeoutOptions.forEach { mins ->
+                                FilterChip(
+                                    selected = sessionTimeoutMinutes == mins,
+                                    onClick = { viewModel.setSessionTimeoutMinutes(mins) },
+                                    label = { Text("${mins}m") },
+                                    modifier = Modifier.testTag("security_timeout_${mins}m")
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        // Contact & PIN / Password Update
+        // Registered Contact Details (Read-Only)
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -777,61 +810,287 @@ fun SecurityScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Credentials & 4-Digit PIN", style = MaterialTheme.typography.titleMedium)
+                    Text("Registered Account Contact", style = MaterialTheme.typography.titleMedium)
                     OutlinedTextField(
-                        value = phoneInput,
-                        onValueChange = { phoneInput = Formatters.filterNigerianPhoneInput(it) },
-                        label = { Text("Phone Number") },
-                        supportingText = { Text("${phoneInput.length}/11 digits • Must start with 0") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("security_phone_input")
-                    )
-                    OutlinedTextField(
-                        value = emailInput,
-                        onValueChange = { emailInput = it },
+                        value = activeUser.email,
+                        onValueChange = {},
+                        readOnly = true,
                         label = { Text("Email Address") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        trailingIcon = {
+                            Icon(Icons.Default.Lock, contentDescription = "Read-only email")
+                        },
+                        supportingText = { Text("Read-only • Used for OTP security verification") },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("security_email_input")
                     )
                     OutlinedTextField(
-                        value = newPinInput,
-                        onValueChange = { newPinInput = Formatters.filterDigits(it, 4) },
-                        label = { Text("Set / Change 4-Digit PIN (Optional)") },
-                        placeholder = { Text("e.g. 1234") },
-                        supportingText = { Text("${newPinInput.length}/4 digits • Numbers only") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                        visualTransformation = PasswordVisualTransformation(),
+                        value = activeUser.phoneNumber.ifBlank { "Not set" },
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Phone Number") },
+                        trailingIcon = {
+                            Icon(Icons.Default.Lock, contentDescription = "Read-only phone")
+                        },
+                        supportingText = { Text("Read-only • Registered account phone number") },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("security_pin_input")
+                            .testTag("security_phone_input")
                     )
-                    OutlinedTextField(
-                        value = newPasswordInput,
-                        onValueChange = { newPasswordInput = it },
-                        label = { Text("New Password (Optional)") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("security_password_input")
+                }
+            }
+        }
+
+        // Transaction PIN & Password Update (Server-Enforced Email OTP)
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Text("Transaction PIN & Password", style = MaterialTheme.typography.titleMedium)
+                    }
+                    Text(
+                        text = "Every PIN setup/change or password update requires a 6-digit OTP sent to ${activeUser.email} and verified on the server.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Button(
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = securityTabIndex == 0,
+                            onClick = {
+                                securityTabIndex = 0
+                                securityFormError = null
+                                securityFormSuccess = null
+                            },
+                            label = {
+                                Text(if (activeUser.hasTransactionPin) "Change PIN" else "Set PIN")
+                            },
+                            modifier = Modifier.testTag("security_tab_pin")
+                        )
+                        FilterChip(
+                            selected = securityTabIndex == 1,
+                            onClick = {
+                                securityTabIndex = 1
+                                securityFormError = null
+                                securityFormSuccess = null
+                            },
+                            label = { Text("Change Password") },
+                            modifier = Modifier.testTag("security_tab_password")
+                        )
+                    }
+
+                    OutlinedButton(
+                        enabled = !isBusy,
                         onClick = {
-                            viewModel.updateSecurity(
-                                newPhone = phoneInput.takeIf { it != activeUser.phoneNumber },
-                                newEmail = emailInput.takeIf { it != activeUser.email },
-                                newPassword = newPasswordInput.takeIf { it.isNotBlank() },
-                                newPin = newPinInput.takeIf { it.isNotBlank() }
-                            ).onSuccess {
-                                newPinInput = ""
-                                newPasswordInput = ""
+                            securityFormError = null
+                            securityFormSuccess = null
+                            scope.launch {
+                                val purpose = if (securityTabIndex == 0) "TRANSACTION_PIN" else "PASSWORD_CHANGE"
+                                viewModel.requestSecurityOtp(purpose)
+                                    .onSuccess { msg -> otpSentBanner = msg }
+                                    .onFailure { err -> securityFormError = err.message }
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("security_send_otp_button")
+                    ) {
+                        Icon(Icons.Default.Email, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (otpSentBanner == null) "Send 6-Digit Email OTP" else "Resend 6-Digit Email OTP")
+                    }
+
+                    if (!otpSentBanner.isNullOrBlank()) {
+                        Surface(
+                            color = EmeraldSuccess.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = otpSentBanner.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = EmeraldSuccess,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = otpCodeInput,
+                        onValueChange = {
+                            otpCodeInput = Formatters.filterDigits(it, 6)
+                            securityFormError = null
+                        },
+                        label = { Text("6-Digit Email OTP") },
+                        placeholder = { Text("Enter 6-digit code from email") },
+                        supportingText = { Text("${otpCodeInput.length}/6 digits • Required before saving") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("security_otp_input")
+                    )
+
+                    if (securityTabIndex == 0) {
+                        OutlinedTextField(
+                            value = newPinInput,
+                            onValueChange = {
+                                newPinInput = Formatters.filterDigits(it, 4)
+                                securityFormError = null
+                            },
+                            label = {
+                                Text(if (activeUser.hasTransactionPin) "New 4-Digit Transaction PIN" else "Set 4-Digit Transaction PIN")
+                            },
+                            supportingText = { Text("${newPinInput.length}/4 digits • Numbers only") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("security_pin_input")
+                        )
+                        OutlinedTextField(
+                            value = confirmPinInput,
+                            onValueChange = {
+                                confirmPinInput = Formatters.filterDigits(it, 4)
+                                securityFormError = null
+                            },
+                            label = { Text("Confirm 4-Digit Transaction PIN") },
+                            supportingText = { Text("${confirmPinInput.length}/4 digits • Must match") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("security_confirm_pin_input")
+                        )
+                    } else {
+                        OutlinedTextField(
+                            value = newPasswordInput,
+                            onValueChange = {
+                                newPasswordInput = it
+                                securityFormError = null
+                            },
+                            label = { Text("New Password") },
+                            supportingText = { Text("Minimum 6 characters") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("security_password_input")
+                        )
+                        OutlinedTextField(
+                            value = confirmPasswordInput,
+                            onValueChange = {
+                                confirmPasswordInput = it
+                                securityFormError = null
+                            },
+                            label = { Text("Confirm New Password") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("security_confirm_password_input")
+                        )
+                    }
+
+                    if (!securityFormError.isNullOrBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = securityFormError.orEmpty(),
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+
+                    if (!securityFormSuccess.isNullOrBlank()) {
+                        Surface(
+                            color = EmeraldSuccess.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = securityFormSuccess.orEmpty(),
+                                color = EmeraldSuccess,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+
+                    Button(
+                        enabled = !isBusy,
+                        onClick = {
+                            securityFormError = null
+                            securityFormSuccess = null
+                            val otpCheck = Formatters.validateOtp(otpCodeInput)
+                            if (!otpCheck.valid) {
+                                securityFormError = otpCheck.error
+                                return@Button
+                            }
+                            if (securityTabIndex == 0) {
+                                val pinCheck = Formatters.validatePin(newPinInput)
+                                when {
+                                    !pinCheck.valid -> securityFormError = pinCheck.error
+                                    newPinInput != confirmPinInput -> securityFormError = "Transaction PIN confirmation does not match."
+                                    else -> {
+                                        scope.launch {
+                                            viewModel.verifyOtpAndSetTransactionPin(otpCheck.formattedValue, pinCheck.formattedValue)
+                                                .onSuccess {
+                                                    otpCodeInput = ""
+                                                    newPinInput = ""
+                                                    confirmPinInput = ""
+                                                    otpSentBanner = null
+                                                    securityFormSuccess = "Transaction PIN verified via email OTP and saved."
+                                                }
+                                                .onFailure { err ->
+                                                    securityFormError = err.message ?: "Unable to verify OTP and save PIN."
+                                                }
+                                        }
+                                    }
+                                }
+                            } else {
+                                when {
+                                    newPasswordInput.length < 6 -> securityFormError = "New password must be at least 6 characters."
+                                    newPasswordInput != confirmPasswordInput -> securityFormError = "New password and confirmation do not match."
+                                    else -> {
+                                        scope.launch {
+                                            viewModel.verifyOtpAndChangePassword(otpCheck.formattedValue, newPasswordInput)
+                                                .onSuccess { msg ->
+                                                    otpCodeInput = ""
+                                                    newPasswordInput = ""
+                                                    confirmPasswordInput = ""
+                                                    otpSentBanner = null
+                                                    securityFormSuccess = msg
+                                                }
+                                                .onFailure { err ->
+                                                    securityFormError = err.message ?: "Unable to verify OTP and change password."
+                                                }
+                                        }
+                                    }
+                                }
                             }
                         },
                         modifier = Modifier
@@ -841,143 +1100,9 @@ fun SecurityScreen(
                     ) {
                         Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Save Security Updates")
-                    }
-                }
-            }
-        }
-
-        // Developer API Keys
-        item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Default.Key, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Text("Developer API Keys", style = MaterialTheme.typography.titleMedium)
-                    }
-                    Surface(
-                        color = EmeraldSuccess.copy(alpha = 0.12f),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = if (activeLiveApiKeyMask != null) {
-                                    "Active Developer Key: $activeLiveApiKeyMask"
-                                } else {
-                                    "Managed Service Gateway Active"
-                                },
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = EmeraldSuccess
-                            )
-                            Text(
-                                text = if (activeLiveApiKeyMask != null) {
-                                    "External Developer key is active for REST API access."
-                                } else {
-                                    "NIN, BVN, CAC, Slips & VTU Bills work automatically. Generating or pasting a Developer key below is optional for external REST API use."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    OutlinedTextField(
-                        value = existingLiveApiKeyInput,
-                        onValueChange = { existingLiveApiKeyInput = it },
-                        label = { Text("Paste Existing Live API Key") },
-                        placeholder = { Text("e.g. sk_live_... or sml_live_...") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("apikey_paste_existing_input")
-                    )
-                    Button(
-                        enabled = existingLiveApiKeyInput.isNotBlank() && !isBusy,
-                        onClick = {
-                            if (viewModel.saveExistingApiKey(existingLiveApiKeyInput)) {
-                                existingLiveApiKeyInput = ""
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("apikey_save_existing_button")
-                    ) {
-                        Text("Save & Activate Live Key")
-                    }
-                    HorizontalDivider()
-                    OutlinedTextField(
-                        value = apiKeyName,
-                        onValueChange = { apiKeyName = it },
-                        label = { Text("Key Label") },
-                        placeholder = { Text("e.g. POS Terminal App") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("apikey_name_input")
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("LIVE", "SANDBOX").forEach { env ->
-                            FilterChip(
-                                selected = apiKeyEnv == env,
-                                onClick = { apiKeyEnv = env },
-                                label = { Text(env) },
-                                modifier = Modifier.testTag("apikey_env_${env.lowercase()}")
-                            )
-                        }
-                    }
-                    OutlinedButton(
-                        enabled = !isBusy,
-                        onClick = {
-                            viewModel.createApiKey(apiKeyName, apiKeyEnv)
-                            apiKeyName = ""
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("apikey_generate_button")
-                    ) {
-                        Text("Generate $apiKeyEnv API Key")
-                    }
-
-                    apiKeys.forEach { key ->
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("${key.name} (${key.environment})", style = MaterialTheme.typography.titleSmall)
-                                    Text(
-                                        text = key.maskedKey,
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { viewModel.revokeApiKey(key.id) },
-                                    modifier = Modifier.testTag("revoke_apikey_${key.id}")
-                                ) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Revoke Key", tint = CrimsonError)
-                                }
-                            }
-                        }
+                        Text(
+                            if (securityTabIndex == 0) "Verify OTP & Save PIN" else "Verify OTP & Update Password"
+                        )
                     }
                 }
             }
@@ -1033,43 +1158,6 @@ fun SecurityScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showSignOutConfirm = false }) { Text("Cancel") }
-            }
-        )
-    }
-
-    newlyCreatedKey?.let { secret ->
-        AlertDialog(
-            onDismissRequest = { viewModel.dismissGeneratedApiKey() },
-            title = { Text("Copy New API Key") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Store this secret key securely. It is shown in full only once:")
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text(
-                            text = secret,
-                            fontFamily = JetBrainsMonoFontFamily,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(12.dp)
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        copyToClipboard(context, "SmartLink API Key", secret)
-                        viewModel.postMessage("API Key copied to clipboard.")
-                        viewModel.dismissGeneratedApiKey()
-                    },
-                    modifier = Modifier.testTag("copy_new_apikey_button")
-                ) {
-                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Copy & Close")
-                }
             }
         )
     }

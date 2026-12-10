@@ -103,7 +103,6 @@ import com.example.util.BiometricCapability
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.SmartLinkViewModel
-import com.example.ui.components.SmartLinkLogoMark
 import com.example.ui.components.openWhatsAppDesk
 import com.example.ui.theme.BlueAccent
 import com.example.ui.theme.EmeraldSuccess
@@ -193,7 +192,12 @@ fun LandingScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                SmartLinkLogoMark()
+                Text(
+                    text = "SmartLink NG",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
                 OutlinedButton(
                     onClick = onSignInClick,
                     modifier = Modifier
@@ -447,7 +451,7 @@ fun LandingScreen(
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(
-                        text = "Smart Link Computer Business • +234 808 549 0982 • Smartlinkcomputerbusiness@gmail.com",
+                        text = "Smart Link Computer Business • +234 808 549 0982 • support@smartlinkng.com.ng",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -584,8 +588,7 @@ fun AuthScreen(
     var phone by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
-    var acceptedPolicies by remember { mutableStateOf(false) }
-    var acceptedKycLaw by remember { mutableStateOf(false) }
+    var acceptedLegalCompliance by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val biometricEnabled by viewModel.biometricEnabled.collectAsStateWithLifecycle()
@@ -628,7 +631,12 @@ fun AuthScreen(
                 ) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                 }
-                SmartLinkLogoMark(compact = true)
+                Text(
+                    text = "SmartLink NG",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
             }
 
             TabRow(
@@ -816,52 +824,64 @@ fun AuthScreen(
                     if (isRegisterMode) {
                         HorizontalDivider()
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalAlignment = Alignment.Top,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Checkbox(
-                                checked = acceptedPolicies,
-                                onCheckedChange = { acceptedPolicies = it },
-                                modifier = Modifier.testTag("register_policy_checkbox")
+                                checked = acceptedLegalCompliance,
+                                onCheckedChange = {
+                                    acceptedLegalCompliance = it
+                                    localError = null
+                                },
+                                modifier = Modifier.testTag("register_legal_compliance_checkbox")
                             )
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(top = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
                                 Text(
-                                    text = "I accept the SmartLink Privacy Policy & Terms of Service.",
-                                    style = MaterialTheme.typography.bodySmall
+                                    text = "Legal Compliance: I accept the SmartLink Privacy Policy, Terms of Service, and agree to obtain identity-holder consent under NDPA 2023 before running NIN/BVN verifications.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.clickable {
+                                        acceptedLegalCompliance = !acceptedLegalCompliance
+                                        localError = null
+                                    }
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                                     Text(
-                                        text = "Read Privacy",
+                                        text = "Privacy Policy",
                                         style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.clickable { onOpenLegalDoc("privacy-policy") }
+                                        modifier = Modifier
+                                            .clickable { onOpenLegalDoc("privacy-policy") }
+                                            .padding(vertical = 4.dp)
+                                            .testTag("register_privacy_link")
                                     )
                                     Text(
-                                        text = "Read Terms",
+                                        text = "Terms",
                                         style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.clickable { onOpenLegalDoc("terms-of-service") }
+                                        modifier = Modifier
+                                            .clickable { onOpenLegalDoc("terms-of-service") }
+                                            .padding(vertical = 4.dp)
+                                            .testTag("register_terms_link")
+                                    )
+                                    Text(
+                                        text = "NDPA Notice",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier
+                                            .clickable { onOpenLegalDoc("kyc-notice") }
+                                            .padding(vertical = 4.dp)
+                                            .testTag("register_ndpa_link")
                                     )
                                 }
                             }
-                        }
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Checkbox(
-                                checked = acceptedKycLaw,
-                                onCheckedChange = { acceptedKycLaw = it },
-                                modifier = Modifier.testTag("register_kyc_checkbox")
-                            )
-                            Text(
-                                text = "I agree to obtain identity-holder consent under NDPA 2023 before running NIN/BVN verifications.",
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable { onOpenLegalDoc("kyc-notice") }
-                            )
                         }
                     } else {
                         Row(
@@ -914,8 +934,8 @@ fun AuthScreen(
                             focusManager.clearFocus(force = true)
                             localError = null
                             if (isRegisterMode) {
-                                if (!acceptedPolicies || !acceptedKycLaw) {
-                                    localError = "Please accept both legal & NDPA consent checkboxes to continue."
+                                if (!acceptedLegalCompliance) {
+                                    localError = "Please accept the Legal Compliance agreement to continue."
                                     return@Button
                                 }
                                 scope.launch {

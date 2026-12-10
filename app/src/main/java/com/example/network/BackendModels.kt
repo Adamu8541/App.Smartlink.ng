@@ -121,6 +121,35 @@ data class ResetPasswordOtpRequest(
 )
 
 @Serializable
+data class SecurityOtpRequest(
+    val email: String,
+    val userId: String,
+    val purpose: String = "SECURITY_UPDATE",
+    val clientOrigin: String = "https://smartlinkng.com.ng"
+)
+
+@Serializable
+data class VerifyOtpRequest(
+    val email: String,
+    val otp: String,
+    val code: String = otp,
+    val token: String = otp,
+    val type: String = "recovery"
+)
+
+@Serializable
+data class SetTransactionPinOtpRequest(
+    val userId: String,
+    val email: String,
+    val otp: String,
+    val code: String = otp,
+    val token: String = otp,
+    val pin: String,
+    val newPin: String = pin,
+    val transactionPin: String = pin
+)
+
+@Serializable
 data class SyncSupabaseUserRequest(
     val id: String,
     val uid: String,
@@ -156,14 +185,6 @@ data class NinVerifyApiRequest(
 )
 
 @Serializable
-data class VninVerifyApiRequest(
-    val vnin: String,
-    val generateSlip: Boolean = true,
-    val format: String = "standard",
-    val userId: String? = null
-)
-
-@Serializable
 data class BvnVerifyApiRequest(
     val bvn: String,
     val generateSlip: Boolean = true,
@@ -178,19 +199,6 @@ data class BvnVerifyApiRequest(
 data class CacVerifyApiRequest(
     val rcNumber: String,
     val companyType: String = "LTD",
-    val userId: String? = null
-)
-
-@Serializable
-data class TinVerifyApiRequest(
-    val tin: String,
-    val userId: String? = null
-)
-
-@Serializable
-data class BankResolveApiRequest(
-    val accountNumber: String,
-    val bankCode: String,
     val userId: String? = null
 )
 
@@ -327,6 +335,12 @@ data class SlipOverlayPdfRequest(
     val reference: String = "",
     val trackingId: String = "",
     val fullName: String = "",
+    val surname: String = "",
+    val firstName: String = "",
+    val middleName: String = "",
+    val otherName: String = "",
+    val otherNames: String = "",
+    val givenNames: String = "",
     val nin: String = "",
     val bvn: String = "",
     val gender: String = "",
@@ -362,12 +376,6 @@ data class ManualServiceApiRequest(
     val fee: Double = 0.0,
     val formData: Map<String, String> = emptyMap(),
     val fields: Map<String, String> = formData
-)
-
-@Serializable
-data class CreateApiKeyRequest(
-    val name: String,
-    val environment: String
 )
 
 @Serializable
