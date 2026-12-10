@@ -38,6 +38,20 @@ object PdfExportHelper {
     private const val PAGE_WIDTH = 595   // A4 portrait points (72 DPI)
     private const val PAGE_HEIGHT = 842
 
+    suspend fun prepareAndDownloadVerificationSlip(
+        context: Context,
+        record: VerificationRecord,
+        serverPdfBytes: ByteArray? = null
+    ): Result<Pair<PdfExportResult, ByteArray>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val safeRef = sanitizeFilePart(record.reference)
+            val fileName = "SmartLink_Slip_${safeRef}.pdf"
+            val bytes = serverPdfBytes ?: renderDocumentToBytes(generateVerificationSlipDocument(record))
+            val exportResult = writePdfToDownloads(context, fileName, bytes)
+            exportResult to bytes
+        }
+    }
+
     suspend fun saveVerificationSlipPdf(
         context: Context,
         record: VerificationRecord,
@@ -48,6 +62,30 @@ object PdfExportHelper {
             val fileName = "SmartLink_Slip_${safeRef}.pdf"
             val bytes = serverPdfBytes ?: renderDocumentToBytes(generateVerificationSlipDocument(record))
             writePdfToDownloads(context, fileName, bytes)
+        }
+    }
+
+    suspend fun savePdfBytesToDownloads(
+        context: Context,
+        fileName: String,
+        bytes: ByteArray
+    ): Result<PdfExportResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            writePdfToDownloads(context, fileName, bytes)
+        }
+    }
+
+    suspend fun writePdfBytesToUri(
+        context: Context,
+        destUri: Uri,
+        bytes: ByteArray
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            context.contentResolver.openOutputStream(destUri)?.use { stream ->
+                stream.write(bytes)
+                stream.flush()
+            } ?: throw IOException("Unable to open destination file for saving.")
+            Unit
         }
     }
 
@@ -90,17 +128,81 @@ object PdfExportHelper {
         }
     }
 
-    fun sharePdf(context: Context, uri: Uri, subject: String) {
+    fun sharePdf(
+        context: Context,
+        uri: Uri,
+        subject: String,
+        fallbackBytes: ByteArray? = null,
+        fallbackFileName: String? = null
+    ) {
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "application/pdf"
             putExtra(Intent.EXTRA_SUBJECT, subject)
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(intent, subject))
+        runCatching {
+            context.startActivity(Intent.createChooser(intent, subject))
+        }.onFailure {
+            if (fallbackBytes != null && !fallbackFileName.isNullOrBlank()) {
+                val safeUri = writePdfToCacheForSharing(context, fallbackFileName, fallbackBytes)
+                val retry = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/pdf"
+                    putExtra(Intent.EXTRA_SUBJECT, subject)
+                    putExtra(Intent.EXTRA_STREAM, safeUri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(Intent.createChooser(retry, subject))
+            }
+        }
     }
 
-    fun openPdf(context: Context, uri: Uri, title: String) {
+    fun emailPdf(
+        context: Context,
+        uri: Uri,
+        recipientEmail: String,
+        subject: String,
+        bodyText: String,
+        fallbackBytes: ByteArray? = null,
+        fallbackFileName: String? = null
+    ) {
+        val emailIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/pdf"
+            if (recipientEmail.isNotBlank()) {
+                putExtra(Intent.EXTRA_EMAIL, arrayOf(recipientEmail))
+            }
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TEXT, bodyText)
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching {
+            context.startActivity(Intent.createChooser(emailIntent, "Send PDF to Email"))
+        }.onFailure {
+            if (fallbackBytes != null && !fallbackFileName.isNullOrBlank()) {
+                val safeUri = writePdfToCacheForSharing(context, fallbackFileName, fallbackBytes)
+                val retry = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/pdf"
+                    if (recipientEmail.isNotBlank()) {
+                        putExtra(Intent.EXTRA_EMAIL, arrayOf(recipientEmail))
+                    }
+                    putExtra(Intent.EXTRA_SUBJECT, subject)
+                    putExtra(Intent.EXTRA_TEXT, bodyText)
+                    putExtra(Intent.EXTRA_STREAM, safeUri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(Intent.createChooser(retry, "Send PDF to Email"))
+            }
+        }
+    }
+
+    fun openPdf(
+        context: Context,
+        uri: Uri,
+        title: String,
+        fallbackBytes: ByteArray? = null,
+        fallbackFileName: String? = null
+    ) {
         val viewIntent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/pdf")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -109,15 +211,40 @@ object PdfExportHelper {
         runCatching {
             context.startActivity(chooser)
         }.onFailure {
-            sharePdf(context, uri, title)
+            if (fallbackBytes != null && !fallbackFileName.isNullOrBlank()) {
+                val safeUri = writePdfToCacheForSharing(context, fallbackFileName, fallbackBytes)
+                val retry = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(safeUri, "application/pdf")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                runCatching {
+                    context.startActivity(Intent.createChooser(retry, title))
+                }.onFailure {
+                    sharePdf(context, safeUri, title)
+                }
+            } else {
+                sharePdf(context, uri, title)
+            }
         }
     }
 
     private fun decodePortraitBitmap(photoBase64: String): Bitmap? {
-        val clean = photoBase64.substringAfter("base64,", photoBase64).trim()
-        if (clean.isEmpty()) return null
+        val raw = photoBase64.trim().removeSurrounding("\"")
+        if (raw.isEmpty()) return null
+        val afterPrefix = raw.substringAfter("base64,", raw)
+            .replace("\\s+".toRegex(), "")
+            .replace('-', '+')
+            .replace('_', '/')
+        if (afterPrefix.isEmpty()) return null
+        val rem = afterPrefix.length % 4
+        val padded = if (rem == 0) afterPrefix else afterPrefix + "=".repeat(4 - rem)
+        val bytes = runCatching {
+            android.util.Base64.decode(padded, android.util.Base64.DEFAULT)
+        }.getOrElse {
+            runCatching { android.util.Base64.decode(padded, android.util.Base64.URL_SAFE) }.getOrNull()
+        } ?: return null
+        if (bytes.isEmpty()) return null
         return runCatching {
-            val bytes = android.util.Base64.decode(clean, android.util.Base64.DEFAULT)
             android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
         }.getOrNull()
     }
@@ -517,8 +644,20 @@ object PdfExportHelper {
 
     private fun drawPortraitBox(canvas: Canvas, rect: Rect, portrait: Bitmap?, accentColor: Int, fallbackLabel: String) {
         canvas.drawRect(rect, Paint().apply { color = Color.rgb(226, 232, 240) })
-        if (portrait != null) {
-            canvas.drawBitmap(portrait, null, rect, null)
+        if (portrait != null && portrait.width > 0 && portrait.height > 0) {
+            val targetRatio = rect.width().toFloat() / rect.height().toFloat().coerceAtLeast(1f)
+            val srcRatio = portrait.width.toFloat() / portrait.height.toFloat().coerceAtLeast(1f)
+            val srcRect = if (srcRatio > targetRatio) {
+                val cropW = (portrait.height * targetRatio).toInt().coerceAtLeast(1)
+                val left = ((portrait.width - cropW) / 2).coerceAtLeast(0)
+                Rect(left, 0, (left + cropW).coerceAtMost(portrait.width), portrait.height)
+            } else {
+                val cropH = (portrait.width / targetRatio).toInt().coerceAtLeast(1)
+                val top = ((portrait.height - cropH) / 2).coerceAtLeast(0)
+                Rect(0, top, portrait.width, (top + cropH).coerceAtMost(portrait.height))
+            }
+            val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(portrait, srcRect, rect, bitmapPaint)
         } else {
             val centerX = (rect.left + rect.right) / 2f
             val centerY = (rect.top + rect.bottom) / 2f

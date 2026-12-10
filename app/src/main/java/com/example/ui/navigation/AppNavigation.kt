@@ -59,6 +59,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.model.ServiceItem
 import com.example.ui.SmartLinkViewModel
+import com.example.ui.components.DownloadedSlipActionModal
 import com.example.ui.components.TransactionReceiptDialog
 import com.example.ui.components.VerificationSlipDialog
 import com.example.ui.screens.AuthScreen
@@ -127,6 +128,7 @@ fun AppNavigation(viewModel: SmartLinkViewModel) {
     val selectedReceiptTx by viewModel.selectedReceiptTx.collectAsStateWithLifecycle()
     val selectedVerificationRecord by viewModel.selectedVerificationRecord.collectAsStateWithLifecycle()
     val lastAutoSavedSlipPath by viewModel.lastAutoSavedSlipPath.collectAsStateWithLifecycle()
+    val downloadedSlipModal by viewModel.downloadedSlipModal.collectAsStateWithLifecycle()
     val showBiometricSetupPrompt by viewModel.showBiometricSetupPrompt.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -147,7 +149,7 @@ fun AppNavigation(viewModel: SmartLinkViewModel) {
     val focusManager = LocalFocusManager.current
     val textToolbar = LocalTextToolbar.current
 
-    LaunchedEffect(backStackEntry?.id, selectedReceiptTx, selectedVerificationRecord) {
+    LaunchedEffect(backStackEntry?.id, selectedReceiptTx, selectedVerificationRecord, downloadedSlipModal) {
         textToolbar.hide()
         focusManager.clearFocus(force = true)
     }
@@ -370,6 +372,15 @@ fun AppNavigation(viewModel: SmartLinkViewModel) {
             onDismiss = { viewModel.dismissVerificationSlip() },
             onCopied = { msg -> viewModel.postMessage(msg) },
             onFetchServerPdf = { slipId -> viewModel.fetchServerSlipPdfBytes(slipId) }
+        )
+    }
+
+    downloadedSlipModal?.let { modalState ->
+        DownloadedSlipActionModal(
+            state = modalState,
+            userEmail = currentUser?.email.orEmpty(),
+            onDismiss = { viewModel.dismissDownloadedSlipModal() },
+            onMessage = { msg -> viewModel.postMessage(msg) }
         )
     }
 

@@ -320,6 +320,7 @@ data class ServicesEducationApiRequest(
 @Serializable
 data class SlipOverlayPdfRequest(
     val userId: String,
+    val slipId: String = "",
     val slipType: String,
     val serviceTitle: String = "",
     val providerName: String = "",
@@ -334,7 +335,11 @@ data class SlipOverlayPdfRequest(
     val stateOfOrigin: String = "",
     val lga: String = "",
     val address: String = "",
-    val photo: String = ""
+    val photo: String = "",
+    val photoBase64: String = "",
+    val passport: String = "",
+    val image: String = "",
+    val portrait: String = ""
 )
 
 @Serializable

@@ -50,7 +50,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -78,7 +77,6 @@ import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.NimcGreen
 import com.example.util.Formatters
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -90,6 +88,7 @@ fun VerificationScreen(
 ) {
     val user by viewModel.currentUser.collectAsStateWithLifecycle()
     val verifications by viewModel.verifications.collectAsStateWithLifecycle()
+    val vmStepIndex by viewModel.verificationStepIndex.collectAsStateWithLifecycle()
     val coroutineScope = rememberCoroutineScope()
 
     LaunchedEffect(user?.uid) {
@@ -136,7 +135,6 @@ fun VerificationScreen(
 
     var ndpaConsent by remember { mutableStateOf(false) }
     var isProcessing by remember { mutableStateOf(false) }
-    var stepIndex by remember { mutableIntStateOf(0) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var showExpandedPreview by remember { mutableStateOf(false) }
 
@@ -598,10 +596,11 @@ fun VerificationScreen(
                     }
 
                     if (isProcessing) {
-                        val stepText = when (stepIndex) {
+                        val activeStep = vmStepIndex.coerceIn(1, 3)
+                        val stepText = when (activeStep) {
                             1 -> "Step 1/3: Validating input format & wallet funds..."
                             2 -> "Step 2/3: Querying verification gateway (Identro / Lumiid)..."
-                            else -> "Step 3/3: Overlaying data & saving PDF to device storage..."
+                            else -> "Step 3/3: Overlaying data & portrait and downloading PDF..."
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
@@ -610,7 +609,7 @@ fun VerificationScreen(
                                 color = MaterialTheme.colorScheme.primary
                             )
                             LinearProgressIndicator(
-                                progress = { stepIndex / 3f },
+                                progress = { activeStep / 3f },
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
@@ -646,12 +645,6 @@ fun VerificationScreen(
                             }
                             coroutineScope.launch {
                                 isProcessing = true
-                                stepIndex = 1
-                                delay(260)
-                                stepIndex = 2
-                                delay(320)
-                                stepIndex = 3
-                                delay(220)
                                 val result = viewModel.runVerification(
                                     serviceType = selectedType,
                                     primaryInput = primaryInput,

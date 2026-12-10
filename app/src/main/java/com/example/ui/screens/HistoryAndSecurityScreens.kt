@@ -553,9 +553,6 @@ fun SecurityScreen(
     val biometricEnabled by viewModel.biometricEnabled.collectAsStateWithLifecycle()
     val biometricSavedEmail by viewModel.biometricSavedEmail.collectAsStateWithLifecycle()
     val activeLiveApiKeyMask by viewModel.activeLiveApiKeyMask.collectAsStateWithLifecycle()
-    val cloudSyncState by viewModel.cloudSyncState.collectAsStateWithLifecycle()
-    val customBackendUrl by viewModel.customBackendUrl.collectAsStateWithLifecycle()
-    val customBackendProvidersOnly by viewModel.customBackendProvidersOnly.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val activeUser = user ?: return
 
@@ -569,8 +566,6 @@ fun SecurityScreen(
     var apiKeyName by remember { mutableStateOf("") }
     var apiKeyEnv by remember { mutableStateOf("LIVE") }
     var existingLiveApiKeyInput by remember { mutableStateOf("") }
-    var serverUrlInput by remember(customBackendUrl) { mutableStateOf(customBackendUrl) }
-    var providersOnlyToggle by remember(customBackendProvidersOnly) { mutableStateOf(customBackendProvidersOnly) }
     var showSignOutConfirm by remember { mutableStateOf(false) }
     var showBiometricPasswordDialog by remember { mutableStateOf(false) }
     var showEnrollDeviceDialog by remember { mutableStateOf(false) }
@@ -852,113 +847,6 @@ fun SecurityScreen(
             }
         }
 
-        // Render / Backend Server Domain
-        item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("Render / Backend Server Domain", style = MaterialTheme.typography.titleMedium)
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "Active Render Host: ${cloudSyncState.backendHost}",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = if (cloudSyncState.providerStatuses.isNotEmpty()) {
-                                    "Server env keys active (Identro, Lumiid, Bigisub, Supabase, Turso) • Gateways: " +
-                                        cloudSyncState.providerStatuses.joinToString(", ") { "${it.name} (${it.status})" }
-                                } else {
-                                    "All NIN/BVN, Slip, VTU & Wallet calls use the server environment keys configured on ${cloudSyncState.backendHost}."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    OutlinedTextField(
-                        value = serverUrlInput,
-                        onValueChange = { serverUrlInput = it },
-                        label = { Text("Override Render Domain URL (Optional)") },
-                        placeholder = { Text("https://smartlinkng.com.ng") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("security_render_url_input")
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Identity & Bills Only", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                text = "Keep Wallet/Auth on smartlinkng.com.ng and send NIN/BVN/VTU to custom Render URL",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = providersOnlyToggle,
-                            onCheckedChange = { providersOnlyToggle = it },
-                            modifier = Modifier.testTag("security_render_providers_only_switch")
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            enabled = serverUrlInput.isNotBlank() && !isBusy,
-                            onClick = {
-                                scope.launch {
-                                    viewModel.saveCustomBackendUrl(serverUrlInput, providersOnlyToggle)
-                                }
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("security_save_render_url_button")
-                        ) {
-                            Text(if (isBusy) "Connecting..." else "Save & Connect")
-                        }
-                        if (customBackendUrl.isNotBlank()) {
-                            OutlinedButton(
-                                enabled = !isBusy,
-                                onClick = {
-                                    serverUrlInput = ""
-                                    providersOnlyToggle = false
-                                    scope.launch {
-                                        viewModel.saveCustomBackendUrl(null, false)
-                                    }
-                                },
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("security_reset_render_url_button")
-                            ) {
-                                Text("Reset")
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         // Developer API Keys
         item {
             Card(
@@ -986,7 +874,7 @@ fun SecurityScreen(
                                 text = if (activeLiveApiKeyMask != null) {
                                     "Active Developer Key: $activeLiveApiKeyMask"
                                 } else {
-                                    "Using Render Server Env Keys Automatically"
+                                    "Managed Service Gateway Active"
                                 },
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
@@ -994,9 +882,9 @@ fun SecurityScreen(
                             )
                             Text(
                                 text = if (activeLiveApiKeyMask != null) {
-                                    "External Developer key is active alongside Render server environment keys."
+                                    "External Developer key is active for REST API access."
                                 } else {
-                                    "NIN, BVN, CAC, Slips & VTU Bills automatically use the Render environment keys on ${cloudSyncState.backendHost}. Generating or pasting a Developer key below is optional for external REST API use."
+                                    "NIN, BVN, CAC, Slips & VTU Bills work automatically. Generating or pasting a Developer key below is optional for external REST API use."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1006,7 +894,7 @@ fun SecurityScreen(
                     OutlinedTextField(
                         value = existingLiveApiKeyInput,
                         onValueChange = { existingLiveApiKeyInput = it },
-                        label = { Text("Paste Existing Live API Key (smartlinkng.com.ng)") },
+                        label = { Text("Paste Existing Live API Key") },
                         placeholder = { Text("e.g. sk_live_... or sml_live_...") },
                         singleLine = true,
                         modifier = Modifier

@@ -6,9 +6,11 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -60,6 +62,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.CatalogData
@@ -108,7 +111,9 @@ fun DashboardScreen(
             Triple("vtu_data", "DATA", "MTN • Airtel • Glo"),
             Triple("id_cac_verification", "CAC", "RC / BN Lookup"),
             Triple("vtu_electricity", "ELECTRICITY", "Pay Power Bill"),
-            Triple("edu_waec", "EDUCATION PINS", "WAEC • NECO • JAMB")
+            Triple("edu_waec", "EDUCATION PINS", "WAEC • NECO • JAMB"),
+            Triple("vtu_cable", "CABLE TV", "DStv • GOtv • StarTimes"),
+            Triple("ict_website", "WEBSITE/APP CREATION", "Web, App, Portal • School, Biz, Personal")
         )
         specs.mapNotNull { (id, label, subtitle) ->
             CatalogData.smartLinkServices.firstOrNull { it.id == id }?.let { svc ->
@@ -300,7 +305,9 @@ fun DashboardScreen(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 quickServices.chunked(2).forEach { rowItems ->
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Max),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         rowItems.forEach { (title, subtitle, service) ->
@@ -308,13 +315,14 @@ fun DashboardScreen(
                                 onClick = { onOpenService(service) },
                                 modifier = Modifier
                                     .weight(1f)
+                                    .fillMaxHeight()
                                     .testTag("quick_service_${service.id}"),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                             ) {
                                 Row(
                                     modifier = Modifier
-                                        .fillMaxWidth()
+                                        .fillMaxSize()
                                         .padding(12.dp),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -328,14 +336,16 @@ fun DashboardScreen(
                                             text = title,
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold,
-                                            maxLines = 1
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
                                             text = subtitle,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             fontWeight = FontWeight.Medium,
-                                            maxLines = 1
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }

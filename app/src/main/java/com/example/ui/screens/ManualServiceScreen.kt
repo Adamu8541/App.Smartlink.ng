@@ -4,6 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,9 +21,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AssignmentTurnedIn
+import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -30,10 +42,13 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -63,7 +78,7 @@ import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.EmeraldSuccess
 import com.example.util.Formatters
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ManualServiceScreen(
     serviceId: String,
@@ -117,12 +132,31 @@ fun ManualServiceScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(service.name, style = MaterialTheme.typography.titleLarge)
                     Text(
-                        text = "Balance: ${Formatters.formatNaira(user?.walletBalance ?: 0.0, true)} • SLA: ${service.processingTime}",
+                        text = if (service.price != null && service.price > 0.0) {
+                            "Balance: ${Formatters.formatNaira(user?.walletBalance ?: 0.0, true)} • SLA: ${service.processingTime}"
+                        } else {
+                            "SLA: ${service.processingTime}"
+                        },
                         fontFamily = FontFamily.SansSerif,
                         style = MaterialTheme.typography.labelMedium,
                         color = EmeraldSuccess
                     )
                 }
+            }
+        }
+
+        if (service.id == "ict_website") {
+            item {
+                WebsiteAppInfoSection(
+                    selectedFormat = fieldValues["solutionFormat"].orEmpty(),
+                    selectedCategory = fieldValues["targetCategory"].orEmpty(),
+                    onSelectPreset = { format, category, packageName ->
+                        if (format != null) fieldValues["solutionFormat"] = format
+                        if (category != null) fieldValues["targetCategory"] = category
+                        if (packageName != null) fieldValues["projectType"] = packageName
+                    },
+                    onOpenWhatsApp = { openWhatsAppDesk(context, service.name) }
+                )
             }
         }
 
@@ -142,13 +176,17 @@ fun ManualServiceScreen(
                         ServiceIconBox(service = service)
                         Column(modifier = Modifier.weight(1f)) {
                             Text(service.description, style = MaterialTheme.typography.bodySmall)
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = service.price?.let { "Fee: ${Formatters.formatNaira(it)}" } ?: service.priceLabel.orEmpty(),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold
-                            )
+                            val feeOrLabel = service.price?.takeIf { it > 0.0 }?.let { "Fee: ${Formatters.formatNaira(it)}" }
+                                ?: service.priceLabel?.takeIf { it.isNotBlank() }
+                            if (feeOrLabel != null) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = feeOrLabel,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
 
@@ -282,7 +320,12 @@ fun ManualServiceScreen(
                         ) {
                             Icon(Icons.Default.Send, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("${service.actionLabel} (${Formatters.formatNaira(service.price ?: 0.0)})")
+                            val submitLabel = if (service.price != null && service.price > 0.0) {
+                                "${service.actionLabel} (${Formatters.formatNaira(service.price)})"
+                            } else {
+                                service.actionLabel
+                            }
+                            Text(submitLabel)
                         }
                     }
                 }
@@ -330,5 +373,188 @@ fun ManualServiceScreen(
         }
 
         item { Spacer(Modifier.height(12.dp)) }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WebsiteAppInfoSection(
+    selectedFormat: String,
+    selectedCategory: String,
+    onSelectPreset: (format: String?, category: String?, packageName: String?) -> Unit,
+    onOpenWhatsApp: () -> Unit
+) {
+    val deliverables = listOf(
+        Triple(
+            Icons.Default.Language,
+            "Websites",
+            "Corporate business sites, personal/portfolio pages, blogs, landing pages & e-commerce stores."
+        ),
+        Triple(
+            Icons.Default.PhoneAndroid,
+            "Mobile Apps",
+            "Android & iOS apps for businesses, schools, customer booking, delivery & VTU/fintech services."
+        ),
+        Triple(
+            Icons.Default.Dashboard,
+            "Web Portals & Systems",
+            "School portals (admissions, results & CBT), staff/admin dashboards, clinic & member portals."
+        )
+    )
+
+    val audiencePresets = listOf(
+        Triple(Icons.Default.School, "School / Academy", "School Portal & Result Checker"),
+        Triple(Icons.Default.Business, "Business / Corporate", "Corporate Business Website"),
+        Triple(Icons.Default.Person, "Personal / Portfolio", "Personal Portfolio / Blog"),
+        Triple(Icons.Default.ShoppingBag, "E-Commerce / Retail", "E-Commerce Online Store"),
+        Triple(Icons.Default.AccountBalanceWallet, "Fintech / VTU Platform", "Fintech / VTU Reseller Portal"),
+        Triple(Icons.Default.Groups, "NGO / Religious / Community", "Custom Enterprise System")
+    )
+
+    val formatOptions = listOf(
+        "Website" to "Website",
+        "Mobile App" to "Mobile App (Android / iOS)",
+        "Web Portal" to "Web Portal & Dashboard",
+        "Website + App" to "Website + Mobile App Bundle"
+    )
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "What We Build (Website, App & Portal)",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+
+            deliverables.forEach { (icon, title, detail) ->
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = title,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = detail,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            Text(
+                text = "Choose Solution Type",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                formatOptions.forEach { (shortLabel, fullValue) ->
+                    FilterChip(
+                        selected = selectedFormat == fullValue,
+                        onClick = { onSelectPreset(fullValue, null, null) },
+                        label = { Text(shortLabel) },
+                        modifier = Modifier.testTag("ict_format_${shortLabel.lowercase().replace(" ", "_")}")
+                    )
+                }
+            }
+
+            Text(
+                text = "Built For (Tap to Pre-Fill)",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                audiencePresets.forEach { (icon, categoryVal, packageVal) ->
+                    FilterChip(
+                        selected = selectedCategory == categoryVal,
+                        onClick = { onSelectPreset(null, categoryVal, packageVal) },
+                        leadingIcon = {
+                            Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        label = { Text(categoryVal.substringBefore(" /")) },
+                        modifier = Modifier.testTag("ict_audience_${categoryVal.substringBefore(" ").lowercase()}")
+                    )
+                }
+            }
+
+            Surface(
+                color = EmeraldSuccess.copy(alpha = 0.1f),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            tint = EmeraldSuccess,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Included With Every Project",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = EmeraldSuccess
+                        )
+                    }
+                    Text(
+                        text = "• Mobile-responsive layout, SSL security & admin dashboard\n" +
+                            "• Paystack / Bank transfer & WhatsApp chat integration\n" +
+                            "• Domain, hosting setup & post-launch technical support",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            OutlinedButton(
+                onClick = onOpenWhatsApp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("ict_whatsapp_consultation_button")
+            ) {
+                Icon(Icons.Default.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Chat on WhatsApp for Custom Quote")
+            }
+        }
     }
 }

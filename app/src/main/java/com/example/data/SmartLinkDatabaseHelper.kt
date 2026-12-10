@@ -409,6 +409,16 @@ class SmartLinkDatabaseHelper(context: Context) : SQLiteOpenHelper(
     }
 
     fun insertVerification(v: VerificationRecord) {
+        val resolvedPhoto = if (v.photoBase64.isNotBlank()) {
+            v.photoBase64
+        } else {
+            readableDatabase.rawQuery(
+                "SELECT photo_base64 FROM verifications WHERE id = ? LIMIT 1",
+                arrayOf(v.id)
+            ).use { c ->
+                if (c.moveToFirst()) c.getString(0).orEmpty() else ""
+            }
+        }
         val cv = ContentValues().apply {
             put("id", v.id)
             put("user_id", v.userId)
@@ -430,7 +440,7 @@ class SmartLinkDatabaseHelper(context: Context) : SQLiteOpenHelper(
             put("status", v.status)
             put("provider_name", v.providerName)
             put("created_at", v.createdAt)
-            put("photo_base64", v.photoBase64)
+            put("photo_base64", resolvedPhoto)
         }
         writableDatabase.insertWithOnConflict("verifications", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }

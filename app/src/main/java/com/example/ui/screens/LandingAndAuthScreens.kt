@@ -51,7 +51,6 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -66,7 +65,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -592,12 +590,6 @@ fun AuthScreen(
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val biometricEnabled by viewModel.biometricEnabled.collectAsStateWithLifecycle()
     val biometricSavedEmail by viewModel.biometricSavedEmail.collectAsStateWithLifecycle()
-    val cloudSyncState by viewModel.cloudSyncState.collectAsStateWithLifecycle()
-    val customBackendUrl by viewModel.customBackendUrl.collectAsStateWithLifecycle()
-    val customBackendProvidersOnly by viewModel.customBackendProvidersOnly.collectAsStateWithLifecycle()
-    var showServerUrlDialog by remember { mutableStateOf(false) }
-    var serverUrlDraft by remember(customBackendUrl) { mutableStateOf(customBackendUrl) }
-    var providersOnlyDraft by remember(customBackendProvidersOnly) { mutableStateOf(customBackendProvidersOnly) }
     val context = LocalContext.current
     val biometricCapability = BiometricAuthHelper.getCapability(context)
     val scope = rememberCoroutineScope()
@@ -1053,97 +1045,10 @@ fun AuthScreen(
                             }
                         }
                     }
-
-                    HorizontalDivider()
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "API Host: ${cloudSyncState.backendHost}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(
-                            onClick = {
-                                serverUrlDraft = customBackendUrl
-                                providersOnlyDraft = customBackendProvidersOnly
-                                showServerUrlDialog = true
-                            },
-                            modifier = Modifier.testTag("auth_change_server_button")
-                        ) {
-                            Text("Render / Server URL")
-                        }
-                    }
                 }
             }
             Spacer(Modifier.height(24.dp))
         }
-    }
-
-    if (showServerUrlDialog) {
-        AlertDialog(
-            onDismissRequest = { if (!isBusy) showServerUrlDialog = false },
-            title = { Text("Render / Backend Domain") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Enter your Render backend URL where your Identro, Lumiid, and Bigisub API keys are hosted.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    OutlinedTextField(
-                        value = serverUrlDraft,
-                        onValueChange = { serverUrlDraft = it },
-                        label = { Text("Render Domain URL") },
-                        placeholder = { Text("https://your-service.onrender.com") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("auth_render_url_input")
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Identity & Bills only (keep Auth on default)",
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Switch(
-                            checked = providersOnlyDraft,
-                            onCheckedChange = { providersOnlyDraft = it }
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    enabled = !isBusy,
-                    onClick = {
-                        scope.launch {
-                            viewModel.saveCustomBackendUrl(serverUrlDraft, providersOnlyDraft)
-                                .onSuccess { showServerUrlDialog = false }
-                                .onFailure { localError = it.message }
-                        }
-                    },
-                    modifier = Modifier.testTag("auth_save_render_url_button")
-                ) {
-                    Text(if (isBusy) "Testing..." else "Save & Connect")
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    enabled = !isBusy,
-                    onClick = { showServerUrlDialog = false }
-                ) {
-                    Text("Cancel")
-                }
-            }
-        )
     }
 }
 

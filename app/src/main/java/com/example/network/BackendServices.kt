@@ -794,7 +794,7 @@ object NetworkModule {
         cookieStore.clear()
     }
 
-    private val okHttpClient: OkHttpClient by lazy {
+    val httpClient: OkHttpClient by lazy {
         val logging = HttpLoggingInterceptor().apply {
             // BASIC level logs method, URL, status code only — never headers or payloads containing tokens/PINs
             level = HttpLoggingInterceptor.Level.BASIC
@@ -807,6 +807,9 @@ object NetworkModule {
             .addInterceptor(logging)
             .build()
     }
+
+    private val okHttpClient: OkHttpClient
+        get() = httpClient
 
     private val apiCacheLock = Any()
     private val backendApiCache = mutableMapOf<String, SmartLinkBackendApi>()

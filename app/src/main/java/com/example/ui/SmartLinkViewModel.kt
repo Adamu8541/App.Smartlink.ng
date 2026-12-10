@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.CatalogData
@@ -25,6 +26,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+
+data class DownloadedSlipModalState(
+    val record: VerificationRecord,
+    val downloadedUri: Uri,
+    val fileName: String,
+    val displayLocation: String,
+    val pdfBytes: ByteArray
+)
 
 class SmartLinkViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -58,6 +67,12 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _lastAutoSavedSlipPath = MutableStateFlow<String?>(null)
     val lastAutoSavedSlipPath: StateFlow<String?> = _lastAutoSavedSlipPath.asStateFlow()
+
+    private val _downloadedSlipModal = MutableStateFlow<DownloadedSlipModalState?>(null)
+    val downloadedSlipModal: StateFlow<DownloadedSlipModalState?> = _downloadedSlipModal.asStateFlow()
+
+    private val _verificationStepIndex = MutableStateFlow(0)
+    val verificationStepIndex: StateFlow<Int> = _verificationStepIndex.asStateFlow()
 
     private val _newlyGeneratedApiKey = MutableStateFlow<String?>(null)
     val newlyGeneratedApiKey: StateFlow<String?> = _newlyGeneratedApiKey.asStateFlow()
@@ -105,13 +120,41 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun openVerificationSlip(record: VerificationRecord) {
-        _lastAutoSavedSlipPath.value = null
-        _selectedVerificationRecord.value = record
+        if (record.serviceType == VerificationType.CAC) {
+            _lastAutoSavedSlipPath.value = null
+            _selectedVerificationRecord.value = record
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val serverBytes = runCatching { repository.fetchServerSlipPdfBytes(record.id) }.getOrNull()
+                val downloadRes = PdfExportHelper.prepareAndDownloadVerificationSlip(getApplication(), record, serverBytes)
+                downloadRes.onSuccess { (exportRes, bytes) ->
+                    _downloadedSlipModal.value = DownloadedSlipModalState(
+                        record = record,
+                        downloadedUri = exportRes.uri,
+                        fileName = exportRes.fileName,
+                        displayLocation = exportRes.displayLocation,
+                        pdfBytes = bytes
+                    )
+                    _statusMessage.value = "PDF downloaded to ${exportRes.displayLocation}"
+                }.onFailure { err ->
+                    _statusMessage.value = "Failed to download PDF: ${err.message}"
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
     }
 
     fun dismissVerificationSlip() {
         _lastAutoSavedSlipPath.value = null
         _selectedVerificationRecord.value = null
+    }
+
+    fun dismissDownloadedSlipModal() {
+        _downloadedSlipModal.value = null
     }
 
     fun dismissGeneratedApiKey() {
@@ -285,6 +328,7 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
         _showBiometricSetupPrompt.value = false
         _selectedReceiptTx.value = null
         _selectedVerificationRecord.value = null
+        _downloadedSlipModal.value = null
         _activeLiveApiKeyMask.value = repository.getActiveLiveDeveloperKeyMask()
     }
 
@@ -347,7 +391,9 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
         extraBank: String = ""
     ): Result<VerificationRecord> {
         _isBusy.value = true
+        _verificationStepIndex.value = 1
         return try {
+            _verificationStepIndex.value = 2
             val res = repository.executeVerification(
                 serviceType = serviceType,
                 primaryInput = primaryInput,
@@ -360,21 +406,39 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
             )
             _activeLiveApiKeyMask.value = repository.getActiveLiveDeveloperKeyMask()
             res.onSuccess { record ->
-                val serverBytes = runCatching { repository.fetchServerSlipPdfBytes(record.id) }.getOrNull()
-                val exportRes = PdfExportHelper.saveVerificationSlipPdf(getApplication(), record, serverBytes)
-                val savedLocation = exportRes.getOrNull()?.displayLocation
-                _lastAutoSavedSlipPath.value = savedLocation
-                _selectedVerificationRecord.value = record
-                _statusMessage.value = if (savedLocation != null) {
-                    "${serviceType.title} verified! Slip auto-saved to $savedLocation"
+                if (serviceType == VerificationType.CAC) {
+                    _selectedVerificationRecord.value = record
+                    _statusMessage.value = "${serviceType.title} verified!"
                 } else {
-                    "${serviceType.title} verified!"
+                    // For all NIN & BVN slips/cards: do NOT show returned data preview.
+                    // Immediately overlay (including portrait) and auto-download PDF to device, then open action modal.
+                    _verificationStepIndex.value = 3
+                    val serverBytes = runCatching { repository.fetchServerSlipPdfBytes(record.id) }.getOrNull()
+                    val downloadRes = PdfExportHelper.prepareAndDownloadVerificationSlip(
+                        getApplication(),
+                        record,
+                        serverBytes
+                    )
+                    downloadRes.onSuccess { (exportRes, bytes) ->
+                        _lastAutoSavedSlipPath.value = exportRes.displayLocation
+                        _downloadedSlipModal.value = DownloadedSlipModalState(
+                            record = record,
+                            downloadedUri = exportRes.uri,
+                            fileName = exportRes.fileName,
+                            displayLocation = exportRes.displayLocation,
+                            pdfBytes = bytes
+                        )
+                        _statusMessage.value = "${slipFormat} downloaded to ${exportRes.displayLocation}"
+                    }.onFailure { err ->
+                        _statusMessage.value = "PDF download failed: ${err.message}"
+                    }
                 }
             }.onFailure {
                 _statusMessage.value = it.message
             }
             res
         } finally {
+            _verificationStepIndex.value = 0
             _isBusy.value = false
         }
     }

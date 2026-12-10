@@ -69,15 +69,19 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import android.util.Base64
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import okhttp3.Request
 import retrofit2.Response
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -257,7 +261,7 @@ class SmartLinkRepository(context: Context) {
         val hostPart = normalized.removePrefix("https://").removePrefix("http://").trimEnd('/').substringBefore('/')
         if (hostPart.isBlank() || (!hostPart.contains('.') && !hostPart.startsWith("localhost"))) {
             return@withContext Result.failure(
-                IllegalArgumentException("Enter a valid Render or server domain (e.g. https://your-app.onrender.com).")
+                IllegalArgumentException("Enter a valid server domain.")
             )
         }
 
@@ -710,7 +714,10 @@ class SmartLinkRepository(context: Context) {
                             fee = o.dbl("fee", "amount") ?: 0.0,
                             status = (o.str("status") ?: "SUCCESS").uppercase(),
                             providerName = o.str("providerName", "provider_name", "provider") ?: "SmartLink Registry",
-                            createdAt = createdAt
+                            createdAt = createdAt,
+                            photoBase64 = extractPhotoCandidate(o)?.let { cand ->
+                                if (cand.startsWith("http", ignoreCase = true) || cand.startsWith("/")) "" else normalizeBase64(cand)
+                            }.orEmpty()
                         )
                     )
                 }
@@ -2105,12 +2112,11 @@ class SmartLinkRepository(context: Context) {
     }
 
     private fun buildSessionOrProviderErrorMessage(rawServerMessage: String?): String {
-        val activeHost = SecretsConfig.displayProviderHost
         val detail = rawServerMessage?.takeIf { it.isNotBlank() }
         return if (detail != null && !detail.contains("developer portal", ignoreCase = true)) {
-            "$detail ($activeHost). If your login session expired, sign out and sign back in."
+            "$detail. If your login session expired, sign out and sign back in."
         } else {
-            "Unable to authenticate session on $activeHost. Please sign out and sign back in so your SmartLink session connects to Render's provider keys."
+            "Unable to authenticate your SmartLink session. Please sign out and sign back in to reconnect."
         }
     }
 
@@ -2574,8 +2580,8 @@ class SmartLinkRepository(context: Context) {
         }
 
         val body = finalAttempt.body
-        val primaryData = body?.obj("data") ?: body
-        val nestedEntity = primaryData?.obj("entity", "record", "ninData", "bvnData", "result")
+        val primaryData = body?.obj("data", "slipData", "slip_data", "verificationData", "verification_data", "result") ?: body
+        val nestedEntity = primaryData?.obj("entity", "record", "ninData", "bvnData", "nin", "bvn", "bioData", "biodata", "holder", "applicant", "result", "raw")
         val data = nestedEntity ?: primaryData
 
         val fullName = data?.str("fullName", "full_name", "accountName", "companyName", "name")
@@ -2594,10 +2600,10 @@ class SmartLinkRepository(context: Context) {
             ?: data?.str("reference")
             ?: "SML-VER-${(100000..999999).random()}"
 
-        val photoRaw = data?.str("photo", "image", "portrait", "avatar", "photoBase64", "photo_base64")
-            ?: primaryData?.str("photo", "image", "portrait", "avatar", "photoBase64", "photo_base64")
-            ?: ""
-        val cleanPhoto = photoRaw.substringAfter("base64,", photoRaw).trim()
+        val photoCandidate = extractPhotoCandidate(data)
+            ?: extractPhotoCandidate(primaryData)
+            ?: extractPhotoCandidate(body)
+        val cleanPhoto = resolvePhotoToBase64(photoCandidate, sessionBearer)
 
         val before = user.walletBalance
         val after = body?.deepDbl("balanceAfter", "walletBalance", "balance")
@@ -2706,6 +2712,103 @@ class SmartLinkRepository(context: Context) {
             bytes[3] == 'F'.code.toByte()
     }
 
+    private fun extractPhotoCandidate(root: JsonElement?, depth: Int = 0): String? {
+        if (root == null || depth > 5) return null
+        val photoKeys = setOf(
+            "photo", "photobase64", "photo_base64", "passport", "passportphoto", "passport_photo",
+            "passporturl", "passport_url", "portrait", "image", "imagebase64", "image_base64",
+            "photourl", "photo_url", "imageurl", "image_url", "photograph", "picture", "avatar",
+            "headshot", "face", "facialimage", "facial_image", "biometricphoto", "biometric_photo",
+            "base64image", "base64_image", "ninphoto", "nin_photo", "bvnphoto", "bvn_photo",
+            "userphoto", "user_photo", "img", "photo_data", "photodata", "imagedata", "image_data"
+        )
+        when (root) {
+            is JsonObject -> {
+                for ((key, value) in root) {
+                    if (key.lowercase() in photoKeys) {
+                        when (value) {
+                            is JsonPrimitive -> {
+                                val text = value.contentOrNull?.trim().orEmpty()
+                                if (text.isNotBlank() && !text.equals("null", ignoreCase = true)) {
+                                    return text
+                                }
+                            }
+                            is JsonObject -> {
+                                val nested = value.str("base64", "data", "url", "uri", "src", "value", "image", "photo")
+                                if (!nested.isNullOrBlank()) return nested
+                            }
+                            else -> Unit
+                        }
+                    }
+                }
+                for ((_, value) in root) {
+                    if (value is JsonObject || value is JsonArray) {
+                        val found = extractPhotoCandidate(value, depth + 1)
+                        if (!found.isNullOrBlank()) return found
+                    }
+                }
+            }
+            is JsonArray -> {
+                for (elem in root) {
+                    val found = extractPhotoCandidate(elem, depth + 1)
+                    if (!found.isNullOrBlank()) return found
+                }
+            }
+            else -> Unit
+        }
+        return null
+    }
+
+    private fun normalizeBase64(raw: String): String {
+        val stripped = raw.trim()
+            .removeSurrounding("\"")
+            .substringAfter("base64,", raw.trim().removeSurrounding("\""))
+            .replace("\\s+".toRegex(), "")
+            .replace('-', '+')
+            .replace('_', '/')
+        if (stripped.isEmpty()) return ""
+        val rem = stripped.length % 4
+        return if (rem == 0) stripped else stripped + "=".repeat(4 - rem)
+    }
+
+    private fun detectImageMimeType(rawBase64: String): String {
+        return when {
+            rawBase64.startsWith("iVBOR") -> "image/png"
+            rawBase64.startsWith("UklGR") -> "image/webp"
+            rawBase64.startsWith("R0lGOD") -> "image/gif"
+            else -> "image/jpeg"
+        }
+    }
+
+    private fun resolvePhotoToBase64(candidate: String?, sessionBearer: String?): String {
+        val raw = candidate?.trim()?.removeSurrounding("\"").orEmpty()
+        if (raw.isBlank() || raw.equals("null", ignoreCase = true)) return ""
+        val isUrl = raw.startsWith("http://", ignoreCase = true) ||
+            raw.startsWith("https://", ignoreCase = true) ||
+            raw.startsWith("/")
+        if (isUrl) {
+            val fullUrl = if (raw.startsWith("/")) {
+                SecretsConfig.providerApiBaseUrl.trimEnd('/') + raw
+            } else {
+                raw
+            }
+            val downloadedBytes = runCatching {
+                val reqBuilder = Request.Builder().url(fullUrl).get()
+                if (!sessionBearer.isNullOrBlank() && fullUrl.startsWith(SecretsConfig.providerApiBaseUrl.trimEnd('/'), ignoreCase = true)) {
+                    reqBuilder.header("Authorization", sessionBearer)
+                }
+                NetworkModule.httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                    if (resp.isSuccessful) resp.body?.bytes() else null
+                }
+            }.getOrNull()
+            if (downloadedBytes != null && downloadedBytes.isNotEmpty()) {
+                return Base64.encodeToString(downloadedBytes, Base64.NO_WRAP)
+            }
+            return ""
+        }
+        return normalizeBase64(raw)
+    }
+
     suspend fun fetchServerSlipPdfBytes(slipId: String): ByteArray? = withContext(Dispatchers.IO) {
         if (!isLiveSessionActive()) return@withContext null
         val user = _currentUser.value
@@ -2722,12 +2825,20 @@ class SmartLinkRepository(context: Context) {
                 record.slipFormat.contains("Regular", ignoreCase = true) -> "NIN_REGULAR"
                 else -> "NIN_PREMIUM_WHITE"
             }
+            val rawPhoto = resolvePhotoToBase64(record.photoBase64, sessionBearer)
+            val photoDataUri = if (rawPhoto.isNotBlank()) {
+                val mime = detectImageMimeType(rawPhoto)
+                "data:$mime;base64,$rawPhoto"
+            } else {
+                ""
+            }
             val overlayResp = runCatching {
                 providerApi.generateOverlaySlipPdf(
                     bearer = sessionBearer,
                     userIdHeader = user.uid,
                     body = SlipOverlayPdfRequest(
                         userId = user.uid,
+                        slipId = record.id,
                         slipType = slipTypeParam,
                         serviceTitle = record.serviceTitle,
                         providerName = record.providerName,
@@ -2742,7 +2853,11 @@ class SmartLinkRepository(context: Context) {
                         stateOfOrigin = record.stateOfOrigin,
                         lga = record.lga,
                         address = record.address,
-                        photo = record.photoBase64
+                        photo = photoDataUri,
+                        photoBase64 = rawPhoto,
+                        passport = rawPhoto,
+                        image = photoDataUri,
+                        portrait = photoDataUri
                     )
                 )
             }.getOrNull()
@@ -2838,7 +2953,7 @@ class SmartLinkRepository(context: Context) {
                 return@withContext Result.failure(IllegalStateException(parseJsonResponseError(resp, "Manual filing submission failed (${resp.code()}).")))
             }
             resp?.body()?.obj("data")?.str("id", "reference")?.let { filingId = it }
-        } else if (user.walletBalance < fee) {
+        } else if (fee > 0.0 && user.walletBalance < fee) {
             return@withContext Result.failure(
                 IllegalStateException(
                     "Insufficient wallet balance. Fee is ${Formatters.formatNaira(fee)}, available ${Formatters.formatNaira(user.walletBalance)}."
@@ -2847,9 +2962,11 @@ class SmartLinkRepository(context: Context) {
         }
 
         val before = user.walletBalance
-        val after = (before - fee).coerceAtLeast(0.0)
-        val updatedUser = user.copy(walletBalance = after)
-        db.updateUser(updatedUser)
+        val after = if (fee > 0.0) (before - fee).coerceAtLeast(0.0) else before
+        val updatedUser = if (fee > 0.0) user.copy(walletBalance = after) else user
+        if (fee > 0.0) {
+            db.updateUser(updatedUser)
+        }
 
         val app = CacFilingApplication(
             id = filingId,
@@ -2867,29 +2984,31 @@ class SmartLinkRepository(context: Context) {
         )
         db.insertCacApplication(app)
 
-        val txType = when {
-            service.id.startsWith("cac_") -> TransactionType.CAC_REGISTRATION
-            service.id.startsWith("gov_") -> TransactionType.GOVERNMENT_SERVICE
-            service.id.startsWith("ict_") -> TransactionType.ICT_CONSULTATION
-            else -> TransactionType.NIN_VERIFICATION
-        }
+        if (fee > 0.0) {
+            val txType = when {
+                service.id.startsWith("cac_") -> TransactionType.CAC_REGISTRATION
+                service.id.startsWith("gov_") -> TransactionType.GOVERNMENT_SERVICE
+                service.id.startsWith("ict_") -> TransactionType.ICT_CONSULTATION
+                else -> TransactionType.NIN_VERIFICATION
+            }
 
-        db.insertTransaction(
-            WalletTransaction(
-                id = "TXN-${UUID.randomUUID().toString().take(8).uppercase()}",
-                userId = user.uid,
-                reference = filingId,
-                type = txType,
-                serviceName = service.name,
-                description = "${service.name} (${app.proposedName1})",
-                amount = fee,
-                balanceBefore = before,
-                balanceAfter = after,
-                status = TransactionStatus.SUCCESS,
-                recipientDetails = app.applicantName,
-                portal = if (isLiveSessionActive()) "LIVE_MANUAL_DESK" else "MANUAL_DESK"
+            db.insertTransaction(
+                WalletTransaction(
+                    id = "TXN-${UUID.randomUUID().toString().take(8).uppercase()}",
+                    userId = user.uid,
+                    reference = filingId,
+                    type = txType,
+                    serviceName = service.name,
+                    description = "${service.name} (${app.proposedName1})",
+                    amount = fee,
+                    balanceBefore = before,
+                    balanceAfter = after,
+                    status = TransactionStatus.SUCCESS,
+                    recipientDetails = app.applicantName,
+                    portal = if (isLiveSessionActive()) "LIVE_MANUAL_DESK" else "MANUAL_DESK"
+                )
             )
-        )
+        }
 
         loadUserSession(updatedUser)
         Result.success(app)
@@ -3001,7 +3120,7 @@ class SmartLinkRepository(context: Context) {
                 "Unable to reach SmartLink Developer Portal. Check your internet connection."
             }
             return@withContext Result.failure(
-                IllegalStateException("$serverErr You can also copy your Live key from smartlinkng.com.ng and paste it below.")
+                IllegalStateException("$serverErr You can also paste an existing Live API key below.")
             )
         }
 

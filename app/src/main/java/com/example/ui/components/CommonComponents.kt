@@ -5,6 +5,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -36,6 +38,7 @@ import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Language
@@ -68,6 +71,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import com.example.ui.DownloadedSlipModalState
 import com.example.util.PdfExportHelper
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
@@ -968,5 +972,221 @@ private fun SlipField(label: String, value: String) {
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.weight(0.62f)
         )
+    }
+}
+
+@Composable
+fun DownloadedSlipActionModal(
+    state: DownloadedSlipModalState,
+    userEmail: String,
+    onDismiss: () -> Unit,
+    onMessage: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var isSavingCopy by remember { mutableStateOf(false) }
+
+    val saveAsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { destUri ->
+        if (destUri != null) {
+            scope.launch {
+                isSavingCopy = true
+                PdfExportHelper.writePdfBytesToUri(context, destUri, state.pdfBytes)
+                    .onSuccess { onMessage("PDF saved to selected folder (${state.fileName}).") }
+                    .onFailure { err -> onMessage("Save PDF error: ${err.message}") }
+                isSavingCopy = false
+            }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)
+    ) {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 24.dp)
+                .testTag("downloaded_slip_action_modal"),
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SmartLinkLogoMark(compact = true)
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("close_downloaded_slip_modal")
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "Close")
+                    }
+                }
+
+                Surface(
+                    color = EmeraldSuccess.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = "PDF Downloaded",
+                            tint = EmeraldSuccess,
+                            modifier = Modifier.size(40.dp)
+                        )
+                        Text(
+                            text = "PDF Downloaded Automatically",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "${state.record.slipFormat} has been overlaid and downloaded to your device.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = state.fileName,
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Saved in: ${state.displayLocation}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = EmeraldSuccess,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        enabled = !isSavingCopy,
+                        onClick = {
+                            runCatching {
+                                saveAsLauncher.launch(state.fileName)
+                            }.onFailure {
+                                scope.launch {
+                                    isSavingCopy = true
+                                    PdfExportHelper.savePdfBytesToDownloads(context, state.fileName, state.pdfBytes)
+                                        .onSuccess { res -> onMessage("Saved PDF to ${res.displayLocation}") }
+                                        .onFailure { err -> onMessage("Save PDF error: ${err.message}") }
+                                    isSavingCopy = false
+                                }
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = NimcGreen),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("modal_save_pdf_button")
+                    ) {
+                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (isSavingCopy) "Saving..." else "Save the pdf")
+                    }
+
+                    Button(
+                        onClick = {
+                            PdfExportHelper.emailPdf(
+                                context = context,
+                                uri = state.downloadedUri,
+                                recipientEmail = userEmail,
+                                subject = "SmartLink NG - ${state.record.slipFormat} (${state.fileName})",
+                                bodyText = "Attached is your downloaded ${state.record.slipFormat} PDF (${state.fileName}) generated via SmartLink NG.",
+                                fallbackBytes = state.pdfBytes,
+                                fallbackFileName = state.fileName
+                            )
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = NavyPrimary),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("modal_email_pdf_button")
+                    ) {
+                        Icon(Icons.Default.Email, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Send pdf to email")
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                PdfExportHelper.openPdf(
+                                    context = context,
+                                    uri = state.downloadedUri,
+                                    title = state.fileName,
+                                    fallbackBytes = state.pdfBytes,
+                                    fallbackFileName = state.fileName
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("modal_open_pdf_button")
+                        ) {
+                            Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Open pdf")
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                PdfExportHelper.sharePdf(
+                                    context = context,
+                                    uri = state.downloadedUri,
+                                    subject = "SmartLink ${state.record.slipFormat} - ${state.fileName}",
+                                    fallbackBytes = state.pdfBytes,
+                                    fallbackFileName = state.fileName
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("modal_share_pdf_button")
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Share PDF")
+                        }
+                    }
+                }
+            }
+        }
     }
 }

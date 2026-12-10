@@ -258,19 +258,79 @@ object CatalogData {
         // 6. ICT & PORTALS
         ServiceItem(
             id = "ict_website",
-            name = "Custom Website & Portal Design",
+            name = "Website / App Creation",
             category = ServiceCategory.ICT,
-            description = "Custom business websites, fintech VTU platforms, school portals, and Android mobile apps.",
-            price = 10000.0,
-            priceLabel = "₦10,000 Deposit",
-            actionLabel = "Request Portal Design",
+            description = "Custom websites, Android/iOS mobile apps, and web portals for schools, businesses, personal brands, e-commerce stores & fintech.",
+            price = null,
+            priceLabel = "Free Consultation",
+            actionLabel = "Request Build",
+            badge = "Web • App • Portal",
             processingTime = "Consultation within 4h",
             fields = listOf(
-                ServiceField("orgName", "Business / Organization Name", FieldType.TEXT, "e.g. Apex Academy"),
-                ServiceField("projectType", "Project Type", FieldType.SELECT, options = listOf("Fintech / VTU Platform", "Corporate Website", "School Portal", "E-Commerce Store", "Android / iOS App")),
-                ServiceField("scope", "Required Features & Pages", FieldType.TEXTAREA, "Describe key features needed"),
-                ServiceField("contactPhone", "WhatsApp / Phone Number", FieldType.PHONE, "e.g. 08031234567"),
-                ServiceField("contactEmail", "Contact Email", FieldType.EMAIL, "e.g. manager@example.com")
+                ServiceField(
+                    name = "solutionFormat",
+                    label = "Solution Type (Website / App / Portal)",
+                    type = FieldType.SELECT,
+                    options = listOf(
+                        "Website",
+                        "Mobile App (Android / iOS)",
+                        "Web Portal & Dashboard",
+                        "Website + Mobile App Bundle",
+                        "E-Commerce Online Store"
+                    )
+                ),
+                ServiceField(
+                    name = "targetCategory",
+                    label = "Who Is It For?",
+                    type = FieldType.SELECT,
+                    options = listOf(
+                        "Business / Corporate",
+                        "School / Academy",
+                        "Personal / Portfolio",
+                        "E-Commerce / Retail",
+                        "Fintech / VTU Platform",
+                        "NGO / Religious / Community",
+                        "Hospital / Real Estate / Other"
+                    )
+                ),
+                ServiceField(
+                    name = "orgName",
+                    label = "Business, School, or Personal Name",
+                    type = FieldType.TEXT,
+                    placeholder = "e.g. Apex Academy, BrightMart, or Amina Bello"
+                ),
+                ServiceField(
+                    name = "projectType",
+                    label = "Package / Primary Focus",
+                    type = FieldType.SELECT,
+                    options = listOf(
+                        "Corporate Business Website",
+                        "School Portal & Result Checker",
+                        "Personal Portfolio / Blog",
+                        "Android & iOS Mobile App",
+                        "E-Commerce Online Store",
+                        "Fintech / VTU Reseller Portal",
+                        "Custom Enterprise System"
+                    )
+                ),
+                ServiceField(
+                    name = "scope",
+                    label = "Required Features, Pages & Goals",
+                    type = FieldType.TEXTAREA,
+                    placeholder = "e.g. Online payments, student portal, booking, WhatsApp chat, admin dashboard..."
+                ),
+                ServiceField(
+                    name = "contactPhone",
+                    label = "WhatsApp / Phone Number",
+                    type = FieldType.PHONE,
+                    placeholder = "e.g. 08031234567"
+                ),
+                ServiceField(
+                    name = "contactEmail",
+                    label = "Contact Email",
+                    type = FieldType.EMAIL,
+                    placeholder = "e.g. manager@example.com"
+                )
             )
         )
     )
