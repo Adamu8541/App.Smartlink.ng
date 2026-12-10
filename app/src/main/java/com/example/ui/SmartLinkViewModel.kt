@@ -19,6 +19,7 @@ import com.example.model.VerificationType
 import com.example.model.VirtualAccountInfo
 import com.example.model.WalletTransaction
 import com.example.network.CloudSyncState
+import com.example.util.BiometricAuthHelper
 import com.example.util.PdfExportHelper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,6 +38,8 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
     val activityEvents: StateFlow<List<ActivityEvent>> = repository.activityEvents
     val isDarkMode: StateFlow<Boolean> = repository.isDarkMode
     val cloudSyncState: StateFlow<CloudSyncState> = repository.cloudSyncState
+    val biometricEnabled: StateFlow<Boolean> = repository.biometricEnabled
+    val biometricSavedEmail: StateFlow<String?> = repository.biometricSavedEmail
 
     private val _hideBalance = MutableStateFlow(false)
     val hideBalance: StateFlow<Boolean> = _hideBalance.asStateFlow()
@@ -58,6 +61,18 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _newlyGeneratedApiKey = MutableStateFlow<String?>(null)
     val newlyGeneratedApiKey: StateFlow<String?> = _newlyGeneratedApiKey.asStateFlow()
+
+    private val _showBiometricSetupPrompt = MutableStateFlow(false)
+    val showBiometricSetupPrompt: StateFlow<Boolean> = _showBiometricSetupPrompt.asStateFlow()
+
+    private val _activeLiveApiKeyMask = MutableStateFlow(repository.getActiveLiveDeveloperKeyMask())
+    val activeLiveApiKeyMask: StateFlow<String?> = _activeLiveApiKeyMask.asStateFlow()
+
+    private val _customBackendUrl = MutableStateFlow(repository.getCustomBackendUrl())
+    val customBackendUrl: StateFlow<String> = _customBackendUrl.asStateFlow()
+
+    private val _customBackendProvidersOnly = MutableStateFlow(repository.isCustomBackendProvidersOnly())
+    val customBackendProvidersOnly: StateFlow<Boolean> = _customBackendProvidersOnly.asStateFlow()
 
     init {
         viewModelScope.launch {
@@ -128,23 +143,100 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun getVirtualAccount(user: UserProfile): VirtualAccountInfo = repository.getVirtualAccount(user)
 
-    suspend fun signIn(email: String, password: String): Result<UserProfile> {
+    suspend fun signIn(
+        email: String,
+        password: String,
+        rememberForBiometric: Boolean = false
+    ): Result<UserProfile> {
         _isBusy.value = true
         return try {
-            val result = repository.signIn(email, password)
-            result.onFailure { _statusMessage.value = it.message }
+            val result = repository.signIn(email, password, rememberForBiometric = rememberForBiometric)
+            result.onSuccess { user ->
+                _activeLiveApiKeyMask.value = repository.getActiveLiveDeveloperKeyMask()
+                maybeTriggerBiometricSetupPrompt(user)
+            }.onFailure {
+                _statusMessage.value = it.message
+            }
             result
         } finally {
             _isBusy.value = false
         }
     }
 
+    suspend fun signInWithBiometric(): Result<UserProfile> {
+        _isBusy.value = true
+        return try {
+            val result = repository.signInWithSavedBiometric()
+            result.onSuccess {
+                _showBiometricSetupPrompt.value = false
+            }.onFailure {
+                _statusMessage.value = it.message
+            }
+            result
+        } finally {
+            _isBusy.value = false
+        }
+    }
+
+    private fun maybeTriggerBiometricSetupPrompt(user: UserProfile) {
+        val isCompatible = BiometricAuthHelper.isDeviceFingerprintCompatible(getApplication())
+        val alreadyActivated = repository.isBiometricActivatedFor(user.email)
+        if (isCompatible && !alreadyActivated) {
+            _showBiometricSetupPrompt.value = true
+        }
+    }
+
+    fun dismissBiometricSetupPrompt() {
+        _showBiometricSetupPrompt.value = false
+    }
+
+    fun hasSessionPasswordForBiometric(): Boolean = repository.hasSessionPasswordForBiometric()
+
+    fun activateBiometricFromSession(): Boolean {
+        val saved = repository.activateBiometricWithSessionPassword()
+        if (saved) {
+            _showBiometricSetupPrompt.value = false
+            val email = currentUser.value?.email.orEmpty()
+            _statusMessage.value = if (email.isNotBlank()) {
+                "Fingerprint sign-in activated for $email."
+            } else {
+                "Fingerprint sign-in activated."
+            }
+        }
+        return saved
+    }
+
+    suspend fun enableBiometricForCurrentUser(password: String): Result<UserProfile> {
+        val email = currentUser.value?.email
+            ?: return Result.failure(IllegalStateException("Please sign in first."))
+        _isBusy.value = true
+        return try {
+            val result = repository.signIn(email, password, rememberForBiometric = true)
+            result.onSuccess {
+                _showBiometricSetupPrompt.value = false
+                _statusMessage.value = "Biometric fingerprint sign-in enabled for $email."
+            }.onFailure {
+                _statusMessage.value = it.message
+            }
+            result
+        } finally {
+            _isBusy.value = false
+        }
+    }
+
+    fun disableBiometricSignIn() {
+        repository.disableBiometricSignIn()
+        _statusMessage.value = "Biometric fingerprint sign-in disabled."
+    }
+
     suspend fun register(fullName: String, email: String, phone: String, password: String): Result<UserProfile> {
         _isBusy.value = true
         return try {
             val result = repository.register(fullName, email, phone, password)
-            result.onSuccess {
+            result.onSuccess { user ->
+                _activeLiveApiKeyMask.value = repository.getActiveLiveDeveloperKeyMask()
                 _statusMessage.value = "Welcome to SmartLink NG!"
+                maybeTriggerBiometricSetupPrompt(user)
             }.onFailure {
                 _statusMessage.value = it.message
             }
@@ -190,8 +282,10 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun signOut() {
         repository.signOut()
+        _showBiometricSetupPrompt.value = false
         _selectedReceiptTx.value = null
         _selectedVerificationRecord.value = null
+        _activeLiveApiKeyMask.value = repository.getActiveLiveDeveloperKeyMask()
     }
 
     suspend fun fundWallet(amount: Double, channel: String): Result<WalletTransaction> {
@@ -208,6 +302,10 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
         } finally {
             _isBusy.value = false
         }
+    }
+
+    suspend fun loadBillPlans(category: BillCategoryType, providerCode: String): List<BillPlan> {
+        return repository.fetchLiveBillPlans(category, providerCode)
     }
 
     suspend fun validateCustomer(category: BillCategoryType, provider: BillProvider, customerId: String): CustomerValidationInfo {
@@ -260,6 +358,7 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
                 extraDob = extraDob,
                 extraBank = extraBank
             )
+            _activeLiveApiKeyMask.value = repository.getActiveLiveDeveloperKeyMask()
             res.onSuccess { record ->
                 val serverBytes = runCatching { repository.fetchServerSlipPdfBytes(record.id) }.getOrNull()
                 val exportRes = PdfExportHelper.saveVerificationSlipPdf(getApplication(), record, serverBytes)
@@ -318,7 +417,12 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
                 val res = repository.createDeveloperApiKey(name, env)
                 res.onSuccess { (_, secret) ->
                     _newlyGeneratedApiKey.value = secret
-                    _statusMessage.value = "Developer API Key generated."
+                    _activeLiveApiKeyMask.value = repository.getActiveLiveDeveloperKeyMask()
+                    _statusMessage.value = if (env.equals("LIVE", ignoreCase = true)) {
+                        "Live Developer API Key generated and activated for verification."
+                    } else {
+                        "Sandbox Developer API Key generated."
+                    }
                 }.onFailure {
                     _statusMessage.value = it.message
                 }
@@ -328,9 +432,49 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun saveExistingApiKey(rawKey: String): Boolean {
+        val res = repository.saveExistingDeveloperApiKey(rawKey)
+        return res.fold(
+            onSuccess = {
+                _activeLiveApiKeyMask.value = repository.getActiveLiveDeveloperKeyMask()
+                _statusMessage.value = "Live Developer API Key saved and activated."
+                true
+            },
+            onFailure = { err ->
+                _statusMessage.value = err.message
+                false
+            }
+        )
+    }
+
+    suspend fun saveCustomBackendUrl(rawUrl: String?, providersOnly: Boolean): Result<CloudSyncState> {
+        _isBusy.value = true
+        return try {
+            val res = repository.saveCustomBackendUrl(rawUrl, providersOnly)
+            res.onSuccess { state ->
+                _customBackendUrl.value = repository.getCustomBackendUrl()
+                _customBackendProvidersOnly.value = repository.isCustomBackendProvidersOnly()
+                val providersInfo = if (state.providerStatuses.isNotEmpty()) {
+                    " • ${state.providerStatuses.size} providers active"
+                } else ""
+                _statusMessage.value = if (_customBackendUrl.value.isNotBlank()) {
+                    "Connected to ${state.backendHost}$providersInfo"
+                } else {
+                    "Server reset to default (${state.backendHost})."
+                }
+            }.onFailure { err ->
+                _statusMessage.value = err.message
+            }
+            res
+        } finally {
+            _isBusy.value = false
+        }
+    }
+
     fun revokeApiKey(keyId: String) {
         viewModelScope.launch {
             repository.revokeDeveloperApiKey(keyId)
+            _activeLiveApiKeyMask.value = repository.getActiveLiveDeveloperKeyMask()
             _statusMessage.value = "API key revoked."
         }
     }

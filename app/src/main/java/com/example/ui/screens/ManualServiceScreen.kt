@@ -89,6 +89,12 @@ fun ManualServiceScreen(
     }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var submittedRef by remember { mutableStateOf<String?>(null) }
+    val serviceFilings = remember(filings, service.id) {
+        filings.filter { app ->
+            app.serviceId == service.id ||
+                (service.id.startsWith("cac_") && app.serviceId.startsWith("cac_"))
+        }
+    }
 
     LazyColumn(
         modifier = modifier
@@ -283,11 +289,11 @@ fun ManualServiceScreen(
             }
         }
 
-        if (filings.isNotEmpty()) {
+        if (serviceFilings.isNotEmpty()) {
             item {
                 Text("Submitted Applications", style = MaterialTheme.typography.titleMedium)
             }
-            items(filings.take(6), key = { it.id }) { app ->
+            items(serviceFilings.take(6), key = { it.id }) { app ->
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)

@@ -306,6 +306,16 @@ class SmartLinkDatabaseHelper(context: Context) : SQLiteOpenHelper(
         return demoUids
     }
 
+    fun deleteHistoryOlderThan(userId: String, cutoffMillis: Long): Int {
+        var deleted = 0
+        val args = arrayOf(userId, cutoffMillis.toString())
+        deleted += writableDatabase.delete("transactions", "user_id = ? AND created_at < ?", args)
+        deleted += writableDatabase.delete("verifications", "user_id = ? AND created_at < ?", args)
+        deleted += writableDatabase.delete("cac_applications", "user_id = ? AND created_at < ?", args)
+        deleted += writableDatabase.delete("activity_events", "user_id = ? AND created_at < ?", args)
+        return deleted
+    }
+
     fun insertActivityEvent(event: ActivityEvent) {
         val cv = ContentValues().apply {
             put("id", event.id)

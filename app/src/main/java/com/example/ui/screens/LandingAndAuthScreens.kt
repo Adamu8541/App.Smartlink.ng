@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -65,6 +66,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -90,6 +92,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -97,6 +100,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import com.example.util.BiometricAuthHelper
+import com.example.util.BiometricCapability
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.SmartLinkViewModel
@@ -585,8 +590,19 @@ fun AuthScreen(
     var acceptedKycLaw by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val biometricEnabled by viewModel.biometricEnabled.collectAsStateWithLifecycle()
+    val biometricSavedEmail by viewModel.biometricSavedEmail.collectAsStateWithLifecycle()
+    val cloudSyncState by viewModel.cloudSyncState.collectAsStateWithLifecycle()
+    val customBackendUrl by viewModel.customBackendUrl.collectAsStateWithLifecycle()
+    val customBackendProvidersOnly by viewModel.customBackendProvidersOnly.collectAsStateWithLifecycle()
+    var showServerUrlDialog by remember { mutableStateOf(false) }
+    var serverUrlDraft by remember(customBackendUrl) { mutableStateOf(customBackendUrl) }
+    var providersOnlyDraft by remember(customBackendProvidersOnly) { mutableStateOf(customBackendProvidersOnly) }
+    val context = LocalContext.current
+    val biometricCapability = BiometricAuthHelper.getCapability(context)
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
+    val textToolbar = LocalTextToolbar.current
     val inputColors = authInputColors()
     val inputShape = RoundedCornerShape(12.dp)
 
@@ -631,6 +647,8 @@ fun AuthScreen(
                 Tab(
                     selected = !isRegisterMode,
                     onClick = {
+                        textToolbar.hide()
+                        focusManager.clearFocus(force = true)
                         isRegisterMode = false
                         localError = null
                     },
@@ -640,6 +658,8 @@ fun AuthScreen(
                 Tab(
                     selected = isRegisterMode,
                     onClick = {
+                        textToolbar.hide()
+                        focusManager.clearFocus(force = true)
                         isRegisterMode = true
                         localError = null
                     },
@@ -898,7 +918,8 @@ fun AuthScreen(
                     Button(
                         enabled = !isBusy,
                         onClick = {
-                            focusManager.clearFocus()
+                            textToolbar.hide()
+                            focusManager.clearFocus(force = true)
                             localError = null
                             if (isRegisterMode) {
                                 if (!acceptedPolicies || !acceptedKycLaw) {
@@ -912,7 +933,7 @@ fun AuthScreen(
                                 }
                             } else {
                                 scope.launch {
-                                    viewModel.signIn(email, password)
+                                    viewModel.signIn(email, password, rememberForBiometric = false)
                                         .onSuccess { onAuthenticated() }
                                         .onFailure { localError = it.message }
                                 }
@@ -937,10 +958,192 @@ fun AuthScreen(
                             Text(if (isRegisterMode) "Create Account" else "Sign In")
                         }
                     }
+
+                    val isCompatible = BiometricAuthHelper.isDeviceFingerprintCompatible(context)
+                    if (!isRegisterMode && isCompatible) {
+                        HorizontalDivider()
+                        Surface(
+                            onClick = {
+                                if (isBusy) return@Surface
+                                textToolbar.hide()
+                                focusManager.clearFocus(force = true)
+                                localError = null
+                                val liveCap = BiometricAuthHelper.getCapability(context)
+                                when {
+                                    liveCap == BiometricCapability.NONE_ENROLLED -> {
+                                        localError = "No system fingerprint is enrolled on this device yet. Sign in with your password to start fingerprint enrollment."
+                                    }
+                                    !biometricEnabled || biometricSavedEmail.isNullOrBlank() -> {
+                                        localError = "Sign in with your email and password first, then enroll your fingerprint from the activation pop-up or Security Settings."
+                                    }
+                                    else -> {
+                                        val activity = BiometricAuthHelper.findFragmentActivity(context)
+                                        if (activity == null) {
+                                            localError = "Unable to launch fingerprint prompt from current window."
+                                        } else {
+                                            BiometricAuthHelper.showFingerprintPrompt(
+                                                activity = activity,
+                                                title = "Sign in with Fingerprint",
+                                                subtitle = "Verify fingerprint for ${biometricSavedEmail.orEmpty()}",
+                                                negativeButtonText = "Use Password",
+                                                onSuccess = {
+                                                    scope.launch {
+                                                        viewModel.signInWithBiometric()
+                                                            .onSuccess { onAuthenticated() }
+                                                            .onFailure { localError = it.message }
+                                                    }
+                                                },
+                                                onError = { err -> localError = err }
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                            enabled = !isBusy,
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("auth_biometric_signin_button")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primary,
+                                    shape = CircleShape,
+                                    modifier = Modifier.size(56.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.Fingerprint,
+                                            contentDescription = "Sign in with Fingerprint",
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(34.dp)
+                                        )
+                                    }
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "Sign in with Fingerprint",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = if (biometricEnabled && !biometricSavedEmail.isNullOrBlank()) {
+                                            "Touch sensor • Ready for $biometricSavedEmail"
+                                        } else if (biometricCapability == BiometricCapability.NONE_ENROLLED) {
+                                            "Sign in with password to enroll fingerprint"
+                                        } else {
+                                            "Tap after signing in to register your fingerprint"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "API Host: ${cloudSyncState.backendHost}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = {
+                                serverUrlDraft = customBackendUrl
+                                providersOnlyDraft = customBackendProvidersOnly
+                                showServerUrlDialog = true
+                            },
+                            modifier = Modifier.testTag("auth_change_server_button")
+                        ) {
+                            Text("Render / Server URL")
+                        }
+                    }
                 }
             }
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    if (showServerUrlDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!isBusy) showServerUrlDialog = false },
+            title = { Text("Render / Backend Domain") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Enter your Render backend URL where your Identro, Lumiid, and Bigisub API keys are hosted.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = serverUrlDraft,
+                        onValueChange = { serverUrlDraft = it },
+                        label = { Text("Render Domain URL") },
+                        placeholder = { Text("https://your-service.onrender.com") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("auth_render_url_input")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Identity & Bills only (keep Auth on default)",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = providersOnlyDraft,
+                            onCheckedChange = { providersOnlyDraft = it }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isBusy,
+                    onClick = {
+                        scope.launch {
+                            viewModel.saveCustomBackendUrl(serverUrlDraft, providersOnlyDraft)
+                                .onSuccess { showServerUrlDialog = false }
+                                .onFailure { localError = it.message }
+                        }
+                    },
+                    modifier = Modifier.testTag("auth_save_render_url_button")
+                ) {
+                    Text(if (isBusy) "Testing..." else "Save & Connect")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isBusy,
+                    onClick = { showServerUrlDialog = false }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 

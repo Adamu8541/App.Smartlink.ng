@@ -8,11 +8,36 @@ object SecretsConfig {
     private const val DEFAULT_SUPABASE_URL = "https://jfvleuwdipugzbjzslct.supabase.co/"
     private const val DEFAULT_SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImpmdmxldXdkaXB1Z3pianpzbGN0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODkwNjk1ODUsImV4cCI6MjEwNDY0NTU4NX0.yUp92Wf9syzhSjqdpz-3oF-fraGqxuhj-b7c7HSH4DM"
 
-    val apiBaseUrl: String
+    @Volatile
+    private var runtimeBackendOverride: String? = null
+
+    @Volatile
+    private var routeOnlyProvidersToOverride: Boolean = false
+
+    val defaultApiBaseUrl: String
         get() = normalizeBaseUrl(BuildConfig.SMARTLINK_API_BASE_URL) ?: DEFAULT_BACKEND_URL
 
+    val customBackendUrl: String?
+        get() = runtimeBackendOverride
+
+    val useCustomUrlForProvidersOnly: Boolean
+        get() = routeOnlyProvidersToOverride
+
+    val apiBaseUrl: String
+        get() = if (!routeOnlyProvidersToOverride && runtimeBackendOverride != null) {
+            runtimeBackendOverride!!
+        } else {
+            defaultApiBaseUrl
+        }
+
+    val providerApiBaseUrl: String
+        get() = runtimeBackendOverride ?: defaultApiBaseUrl
+
     val displayBackendHost: String
-        get() = apiBaseUrl.removePrefix("https://").removePrefix("http://").trimEnd('/')
+        get() = formatHost(apiBaseUrl)
+
+    val displayProviderHost: String
+        get() = formatHost(providerApiBaseUrl)
 
     val supabaseUrl: String?
         get() {
@@ -47,14 +72,25 @@ object SecretsConfig {
     val hasDeveloperApiKey: Boolean
         get() = developerApiKey != null
 
-    private fun normalizeBaseUrl(raw: String): String? {
+    fun updateRuntimeBackend(customUrl: String?, providersOnly: Boolean) {
+        runtimeBackendOverride = customUrl?.let { normalizeBaseUrl(it) }
+        routeOnlyProvidersToOverride = providersOnly && runtimeBackendOverride != null
+    }
+
+    fun normalizeBaseUrl(raw: String): String? {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return null
-        val withScheme = if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
+        val withScheme = if (trimmed.startsWith("https://", ignoreCase = true) ||
+            trimmed.startsWith("http://", ignoreCase = true)
+        ) {
             trimmed
         } else {
             "https://$trimmed"
         }
         return if (withScheme.endsWith("/")) withScheme else "$withScheme/"
+    }
+
+    private fun formatHost(url: String): String {
+        return url.removePrefix("https://").removePrefix("http://").trimEnd('/')
     }
 }

@@ -1,20 +1,31 @@
 package com.example.ui.navigation
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
@@ -22,13 +33,19 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -57,6 +74,8 @@ import com.example.ui.screens.SecurityScreen
 import com.example.ui.screens.ServicesExplorerScreen
 import com.example.ui.screens.VerificationScreen
 import com.example.ui.screens.WalletFundingScreen
+import com.example.util.BiometricAuthHelper
+import com.example.util.BiometricCapability
 import kotlinx.serialization.Serializable
 
 sealed interface Route {
@@ -108,6 +127,8 @@ fun AppNavigation(viewModel: SmartLinkViewModel) {
     val selectedReceiptTx by viewModel.selectedReceiptTx.collectAsStateWithLifecycle()
     val selectedVerificationRecord by viewModel.selectedVerificationRecord.collectAsStateWithLifecycle()
     val lastAutoSavedSlipPath by viewModel.lastAutoSavedSlipPath.collectAsStateWithLifecycle()
+    val showBiometricSetupPrompt by viewModel.showBiometricSetupPrompt.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(statusMessage) {
@@ -123,6 +144,13 @@ fun AppNavigation(viewModel: SmartLinkViewModel) {
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDest = backStackEntry?.destination
+    val focusManager = LocalFocusManager.current
+    val textToolbar = LocalTextToolbar.current
+
+    LaunchedEffect(backStackEntry?.id, selectedReceiptTx, selectedVerificationRecord) {
+        textToolbar.hide()
+        focusManager.clearFocus(force = true)
+    }
 
     val topDestinations = remember {
         listOf(
@@ -140,6 +168,8 @@ fun AppNavigation(viewModel: SmartLinkViewModel) {
     val showAppChrome = currentUser != null && !isAuthFlowRoute
 
     val navigateTopLevel: (Route) -> Unit = { target ->
+        textToolbar.hide()
+        focusManager.clearFocus(force = true)
         navController.navigate(target) {
             popUpTo(navController.graph.findStartDestination().id) {
                 saveState = true
@@ -341,5 +371,102 @@ fun AppNavigation(viewModel: SmartLinkViewModel) {
             onCopied = { msg -> viewModel.postMessage(msg) },
             onFetchServerPdf = { slipId -> viewModel.fetchServerSlipPdfBytes(slipId) }
         )
+    }
+
+    if (showBiometricSetupPrompt && currentUser != null && !isAuthFlowRoute) {
+        val userEmail = currentUser?.email.orEmpty()
+        val isCompatible = BiometricAuthHelper.isDeviceFingerprintCompatible(context)
+        val launchInAppScan: () -> Unit = {
+            val activity = BiometricAuthHelper.findFragmentActivity(context)
+            if (activity == null) {
+                viewModel.dismissBiometricSetupPrompt()
+                viewModel.postMessage("Unable to launch fingerprint scanner. Activate from Account Security.")
+            } else {
+                BiometricAuthHelper.showFingerprintPrompt(
+                    activity = activity,
+                    title = "Enroll Fingerprint Sign-In",
+                    subtitle = "Touch the sensor to register fingerprint for $userEmail",
+                    negativeButtonText = "Not Now",
+                    onSuccess = {
+                        if (!viewModel.activateBiometricFromSession()) {
+                            viewModel.dismissBiometricSetupPrompt()
+                            viewModel.postMessage("Open Account Security to finish linking fingerprint.")
+                        }
+                    },
+                    onError = { err -> viewModel.postMessage(err) }
+                )
+            }
+        }
+        val enrollLauncher = rememberLauncherForActivityResult(
+            ActivityResultContracts.StartActivityForResult()
+        ) {
+            if (BiometricAuthHelper.getCapability(context) == BiometricCapability.READY) {
+                launchInAppScan()
+            } else {
+                viewModel.postMessage("Register at least one system fingerprint first, then tap Enroll Fingerprint.")
+            }
+        }
+        if (isCompatible) {
+            val biometricCapability = BiometricAuthHelper.getCapability(context)
+            AlertDialog(
+                onDismissRequest = { viewModel.dismissBiometricSetupPrompt() },
+                icon = {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = CircleShape,
+                        modifier = Modifier.size(64.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Fingerprint,
+                                contentDescription = "Enroll Fingerprint Sign-In",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(38.dp)
+                            )
+                        }
+                    }
+                },
+                title = {
+                    Text("Enroll Fingerprint Sign-In?")
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = if (biometricCapability == BiometricCapability.READY) {
+                                "Your device supports fingerprint authentication. Scan your finger now to register and activate one-touch fingerprint sign-in for $userEmail."
+                            } else {
+                                "Your device supports fingerprint sign-in, but no fingerprint is registered on Android yet. Tap Enroll Fingerprint to register your finger and activate sign-in for $userEmail."
+                            },
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            val liveCap = BiometricAuthHelper.getCapability(context)
+                            if (liveCap == BiometricCapability.READY) {
+                                launchInAppScan()
+                            } else {
+                                if (!BiometricAuthHelper.launchBiometricEnrollment(enrollLauncher)) {
+                                    viewModel.postMessage("Please register a fingerprint in Android Security Settings first, then tap Enroll Fingerprint.")
+                                }
+                            }
+                        },
+                        modifier = Modifier.testTag("biometric_popup_activate_button")
+                    ) {
+                        Text("Enroll Fingerprint")
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { viewModel.dismissBiometricSetupPrompt() },
+                        modifier = Modifier.testTag("biometric_popup_later_button")
+                    ) {
+                        Text("Not Now")
+                    }
+                }
+            )
+        }
     }
 }

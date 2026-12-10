@@ -151,14 +151,16 @@ data class NinVerifyApiRequest(
     val includeRawData: Boolean = false,
     val provider: String = "identro",
     val preferProvider: String = provider,
-    val noFailoverOnInvalid: Boolean = true
+    val noFailoverOnInvalid: Boolean = true,
+    val userId: String? = null
 )
 
 @Serializable
 data class VninVerifyApiRequest(
     val vnin: String,
     val generateSlip: Boolean = true,
-    val format: String = "standard"
+    val format: String = "standard",
+    val userId: String? = null
 )
 
 @Serializable
@@ -168,38 +170,44 @@ data class BvnVerifyApiRequest(
     val format: String = "bvn_slip",
     val provider: String = "identro",
     val preferProvider: String = provider,
-    val noFailoverOnInvalid: Boolean = true
+    val noFailoverOnInvalid: Boolean = true,
+    val userId: String? = null
 )
 
 @Serializable
 data class CacVerifyApiRequest(
     val rcNumber: String,
-    val companyType: String = "LTD"
+    val companyType: String = "LTD",
+    val userId: String? = null
 )
 
 @Serializable
 data class TinVerifyApiRequest(
-    val tin: String
+    val tin: String,
+    val userId: String? = null
 )
 
 @Serializable
 data class BankResolveApiRequest(
     val accountNumber: String,
-    val bankCode: String
+    val bankCode: String,
+    val userId: String? = null
 )
 
 @Serializable
 data class DataPurchaseApiRequest(
     val network: String,
     val phone: String,
-    val planId: String
+    val planId: String,
+    val userId: String? = null
 )
 
 @Serializable
 data class ElectricityVerifyApiRequest(
     val disco: String,
     val meterNumber: String,
-    val meterType: String = "PREPAID"
+    val meterType: String = "PREPAID",
+    val userId: String? = null
 )
 
 @Serializable
@@ -208,13 +216,15 @@ data class ElectricityPayApiRequest(
     val meterNumber: String,
     val meterType: String = "PREPAID",
     val amount: Double,
-    val phone: String = ""
+    val phone: String = "",
+    val userId: String? = null
 )
 
 @Serializable
 data class CableVerifyApiRequest(
     val provider: String,
-    val smartcardNumber: String
+    val smartcardNumber: String,
+    val userId: String? = null
 )
 
 @Serializable
@@ -222,20 +232,145 @@ data class CablePayApiRequest(
     val provider: String,
     val smartcardNumber: String,
     val packageCode: String,
-    val phone: String = ""
+    val phone: String = "",
+    val userId: String? = null
+)
+
+@Serializable
+data class VerifyEngineApiRequest(
+    val userId: String,
+    val service: String,
+    val targetId: String,
+    val extraFields: JsonObject = JsonObject(emptyMap()),
+    val fee: Double,
+    val slipType: String,
+    val autoEmailToRegistered: Boolean = false,
+    val providerId: String? = null,
+    val preferredProvider: String? = null
+)
+
+@Serializable
+data class CacServiceVerifyRequest(
+    val userId: String,
+    val verificationType: String,
+    val registrationNumber: String,
+    val businessName: String = "",
+    val referenceNote: String = "Mobile App Verification",
+    val verificationPurpose: String = "KYC Compliance",
+    val consent: Boolean = true
+)
+
+@Serializable
+data class BillsValidateCustomerRequest(
+    val category: String,
+    val providerCode: String,
+    val customerId: String,
+    val meterType: String? = null
+)
+
+@Serializable
+data class BillsPayApiRequest(
+    val userId: String,
+    val category: String,
+    val providerCode: String,
+    val providerName: String,
+    val customerId: String,
+    val customerName: String = "",
+    val amount: Double,
+    val charge: Double = 0.0,
+    val meterType: String? = null,
+    val planId: String? = null,
+    val planName: String? = null,
+    val phoneNumber: String = "",
+    val network: String = providerCode
+)
+
+@Serializable
+data class ServicesVtuApiRequest(
+    val userId: String,
+    val type: String = "DATA",
+    val provider: String,
+    val phoneNumber: String,
+    val amount: Double,
+    val extra: String = ""
+)
+
+@Serializable
+data class ServicesBillApiRequest(
+    val userId: String,
+    val category: String,
+    val provider: String,
+    val customerId: String,
+    val meterType: String? = null,
+    val plan: String? = null,
+    val amount: Double,
+    val phoneNumber: String = ""
+)
+
+@Serializable
+data class ServicesEducationApiRequest(
+    val userId: String,
+    val cardType: String,
+    val quantity: Int = 1,
+    val amount: Double,
+    val profileCode: String,
+    val phoneNumber: String = ""
+)
+
+@Serializable
+data class SlipOverlayPdfRequest(
+    val userId: String,
+    val slipType: String,
+    val serviceTitle: String = "",
+    val providerName: String = "",
+    val reference: String = "",
+    val trackingId: String = "",
+    val fullName: String = "",
+    val nin: String = "",
+    val bvn: String = "",
+    val gender: String = "",
+    val dateOfBirth: String = "",
+    val phoneNumber: String = "",
+    val stateOfOrigin: String = "",
+    val lga: String = "",
+    val address: String = "",
+    val photo: String = ""
+)
+
+@Serializable
+data class GenerateVirtualAccountRequest(
+    val userId: String,
+    val userEmail: String? = null,
+    val email: String? = null,
+    val userName: String? = null,
+    val fullName: String? = null,
+    val phone: String? = null,
+    val phoneNumber: String? = null,
+    val forceRegenerate: Boolean = false
 )
 
 @Serializable
 data class ManualServiceApiRequest(
+    val userId: String,
     val serviceId: String,
     val serviceName: String,
-    val fields: Map<String, String>
+    val fee: Double = 0.0,
+    val formData: Map<String, String> = emptyMap(),
+    val fields: Map<String, String> = formData
 )
 
 @Serializable
 data class CreateApiKeyRequest(
     val name: String,
     val environment: String
+)
+
+@Serializable
+data class HistoryCleanupRequest(
+    val userId: String,
+    val olderThanHours: Int = 24,
+    val beforeIso: String,
+    val cutoffTimestampMs: Long
 )
 
 // Flexible JSON helpers for heterogeneous Express / Supabase / /api/v1 responses

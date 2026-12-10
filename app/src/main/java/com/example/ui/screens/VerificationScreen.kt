@@ -92,6 +92,10 @@ fun VerificationScreen(
     val verifications by viewModel.verifications.collectAsStateWithLifecycle()
     val coroutineScope = rememberCoroutineScope()
 
+    LaunchedEffect(user?.uid) {
+        viewModel.refreshHistorySilently()
+    }
+
     val initialType = remember(initialServiceId) {
         when (initialServiceId) {
             "id_nin_ver", "id_nin_val", "id_slip_gen" -> VerificationType.NIN
@@ -154,6 +158,28 @@ fun VerificationScreen(
     val activeFee = selectedSlip?.price ?: selectedType.defaultFee
     val walletBalance = user?.walletBalance ?: 0.0
     val isComingSoon = selectedType == VerificationType.NIN_PHONE || selectedType == VerificationType.NIN_DEMOGRAPHY
+
+    val filteredVerifications = remember(verifications, selectedType) {
+        verifications.filter { rec ->
+            val isSuccessful = !rec.status.contains("FAIL", ignoreCase = true) &&
+                !rec.status.contains("INVALID", ignoreCase = true)
+            val matchesCategory = when (selectedType) {
+                VerificationType.CAC -> rec.serviceType == VerificationType.CAC
+                VerificationType.BVN, VerificationType.BVN_PHONE ->
+                    rec.serviceType == VerificationType.BVN || rec.serviceType == VerificationType.BVN_PHONE
+                VerificationType.NIN, VerificationType.NIN_PHONE, VerificationType.NIN_DEMOGRAPHY ->
+                    rec.serviceType == VerificationType.NIN ||
+                        rec.serviceType == VerificationType.NIN_PHONE ||
+                        rec.serviceType == VerificationType.NIN_DEMOGRAPHY
+            }
+            isSuccessful && matchesCategory
+        }
+    }
+    val recentSectionTitle = when (selectedType) {
+        VerificationType.CAC -> "Recent CAC Verifications"
+        VerificationType.BVN, VerificationType.BVN_PHONE -> "Recent BVN Identity Slips"
+        else -> "Recent NIN Identity Slips"
+    }
 
     val inputLabel = when (selectedType) {
         VerificationType.NIN -> "11-Digit National Identification Number (NIN)"
@@ -661,12 +687,27 @@ fun VerificationScreen(
             }
         }
 
-        // Recent Verifications
-        if (verifications.isNotEmpty()) {
+        // Recent Verifications filtered to the selected identity/corporate category
+        item {
+            Text(recentSectionTitle, style = MaterialTheme.typography.titleMedium)
+        }
+        if (filteredVerifications.isEmpty()) {
             item {
-                Text("Recent Identity Slips", style = MaterialTheme.typography.titleMedium)
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "No ${recentSectionTitle.removePrefix("Recent ").lowercase()} generated yet.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
             }
-            items(verifications.take(5), key = { it.id }) { record ->
+        } else {
+            items(filteredVerifications.take(5), key = { it.id }) { record ->
                 Card(
                     onClick = { viewModel.openVerificationSlip(record) },
                     modifier = Modifier
