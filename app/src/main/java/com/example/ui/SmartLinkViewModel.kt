@@ -55,8 +55,12 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
     private val _hideBalance = MutableStateFlow(false)
     val hideBalance: StateFlow<Boolean> = _hideBalance.asStateFlow()
 
+    private var activeBusyCount = 0
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
+
+    private val _busyMessage = MutableStateFlow("Processing...")
+    val busyMessage: StateFlow<String> = _busyMessage.asStateFlow()
 
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
@@ -156,6 +160,32 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
         _statusMessage.value = null
     }
 
+    fun beginBusy(message: String = "Processing...") {
+        activeBusyCount += 1
+        _busyMessage.value = message
+        _isBusy.value = true
+    }
+
+    fun endBusy() {
+        activeBusyCount = (activeBusyCount - 1).coerceAtLeast(0)
+        if (activeBusyCount == 0) {
+            _isBusy.value = false
+            _busyMessage.value = "Processing..."
+        }
+    }
+
+    private suspend inline fun <T> withBusy(
+        message: String = "Processing...",
+        crossinline block: suspend () -> T
+    ): T {
+        beginBusy(message)
+        return try {
+            block()
+        } finally {
+            endBusy()
+        }
+    }
+
     fun postMessage(msg: String) {
         _statusMessage.value = msg
     }
@@ -175,8 +205,7 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
         viewModelScope.launch {
-            _isBusy.value = true
-            try {
+            withBusy("Preparing verification slip PDF...") {
                 val serverBytes = runCatching { repository.fetchServerSlipPdfBytes(record.id) }.getOrNull()
                 val downloadRes = PdfExportHelper.prepareAndDownloadVerificationSlip(getApplication(), record, serverBytes)
                 downloadRes.onSuccess { (exportRes, bytes) ->
@@ -191,8 +220,6 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
                 }.onFailure { err ->
                     _statusMessage.value = "Failed to download PDF: ${err.message}"
                 }
-            } finally {
-                _isBusy.value = false
             }
         }
     }
@@ -209,15 +236,17 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
     fun refreshData() {
         repository.refreshUserCollections()
         viewModelScope.launch {
-            val res = repository.syncCloudData()
-            res.onSuccess { state ->
-                _statusMessage.value = if (state.isLiveSession) {
-                    "Synced live ledger & service catalog."
-                } else {
-                    "Synced service catalog."
+            withBusy("Refreshing account & services...") {
+                val res = repository.syncCloudData(forceCatalog = true)
+                res.onSuccess { state ->
+                    _statusMessage.value = if (state.isLiveSession) {
+                        "Synced live ledger & service catalog."
+                    } else {
+                        "Synced service catalog."
+                    }
+                }.onFailure { err ->
+                    _statusMessage.value = "Local cache refreshed; cloud sync note: ${err.message}"
                 }
-            }.onFailure { err ->
-                _statusMessage.value = "Local cache refreshed; cloud sync note: ${err.message}"
             }
         }
     }
@@ -225,7 +254,7 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
     fun refreshHistorySilently() {
         repository.refreshUserCollections()
         viewModelScope.launch {
-            repository.syncCloudData()
+            repository.syncCloudData(forceCatalog = false, minIntervalMillis = 15_000L)
         }
     }
 
@@ -235,34 +264,24 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
         email: String,
         password: String,
         rememberForBiometric: Boolean = false
-    ): Result<UserProfile> {
-        _isBusy.value = true
-        return try {
-            val result = repository.signIn(email, password, rememberForBiometric = rememberForBiometric)
-            result.onSuccess { user ->
-                maybeTriggerBiometricSetupPrompt(user)
-            }.onFailure {
-                _statusMessage.value = it.message
-            }
-            result
-        } finally {
-            _isBusy.value = false
+    ): Result<UserProfile> = withBusy("Signing in...") {
+        val result = repository.signIn(email, password, rememberForBiometric = rememberForBiometric)
+        result.onSuccess { user ->
+            maybeTriggerBiometricSetupPrompt(user)
+        }.onFailure {
+            _statusMessage.value = it.message
         }
+        result
     }
 
-    suspend fun signInWithBiometric(): Result<UserProfile> {
-        _isBusy.value = true
-        return try {
-            val result = repository.signInWithSavedBiometric()
-            result.onSuccess {
-                _showBiometricSetupPrompt.value = false
-            }.onFailure {
-                _statusMessage.value = it.message
-            }
-            result
-        } finally {
-            _isBusy.value = false
+    suspend fun signInWithBiometric(): Result<UserProfile> = withBusy("Signing in with fingerprint...") {
+        val result = repository.signInWithSavedBiometric()
+        result.onSuccess {
+            _showBiometricSetupPrompt.value = false
+        }.onFailure {
+            _statusMessage.value = it.message
         }
+        result
     }
 
     private fun maybeTriggerBiometricSetupPrompt(user: UserProfile) {
@@ -296,8 +315,7 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
     suspend fun enableBiometricForCurrentUser(password: String): Result<UserProfile> {
         val email = currentUser.value?.email
             ?: return Result.failure(IllegalStateException("Please sign in first."))
-        _isBusy.value = true
-        return try {
+        return withBusy("Linking fingerprint sign-in...") {
             val result = repository.signIn(email, password, rememberForBiometric = true)
             result.onSuccess {
                 _showBiometricSetupPrompt.value = false
@@ -306,8 +324,6 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
                 _statusMessage.value = it.message
             }
             result
-        } finally {
-            _isBusy.value = false
         }
     }
 
@@ -316,9 +332,8 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
         _statusMessage.value = "Biometric fingerprint sign-in disabled."
     }
 
-    suspend fun register(fullName: String, email: String, phone: String, password: String): Result<UserProfile> {
-        _isBusy.value = true
-        return try {
+    suspend fun register(fullName: String, email: String, phone: String, password: String): Result<UserProfile> =
+        withBusy("Creating your account...") {
             val result = repository.register(fullName, email, phone, password)
             result.onSuccess { user ->
                 _statusMessage.value = "Welcome to SmartLink NG!"
@@ -327,14 +342,10 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
                 _statusMessage.value = it.message
             }
             result
-        } finally {
-            _isBusy.value = false
         }
-    }
 
-    suspend fun requestPasswordResetOtp(email: String): Result<String> {
-        _isBusy.value = true
-        return try {
+    suspend fun requestPasswordResetOtp(email: String): Result<String> =
+        withBusy("Sending 6-digit OTP...") {
             val result = repository.requestPasswordResetOtp(email)
             result.onSuccess { msg ->
                 _statusMessage.value = msg
@@ -342,28 +353,20 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
                 _statusMessage.value = err.message
             }
             result
-        } finally {
-            _isBusy.value = false
         }
-    }
 
     suspend fun verifyOtpAndResetPassword(
         email: String,
         otpCode: String,
         newPassword: String
-    ): Result<String> {
-        _isBusy.value = true
-        return try {
-            val result = repository.verifyOtpAndResetPassword(email, otpCode, newPassword)
-            result.onSuccess { msg ->
-                _statusMessage.value = msg
-            }.onFailure { err ->
-                _statusMessage.value = err.message
-            }
-            result
-        } finally {
-            _isBusy.value = false
+    ): Result<String> = withBusy("Verifying OTP & resetting password...") {
+        val result = repository.verifyOtpAndResetPassword(email, otpCode, newPassword)
+        result.onSuccess { msg ->
+            _statusMessage.value = msg
+        }.onFailure { err ->
+            _statusMessage.value = err.message
         }
+        result
     }
 
     fun signOut() {
@@ -371,9 +374,8 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
         clearActiveSessionModals()
     }
 
-    suspend fun fundWallet(amount: Double, channel: String): Result<WalletTransaction> {
-        _isBusy.value = true
-        return try {
+    suspend fun fundWallet(amount: Double, channel: String): Result<WalletTransaction> =
+        withBusy("Processing wallet funding...") {
             val res = repository.fundWallet(amount, channel)
             res.onSuccess { tx ->
                 _statusMessage.value = "Wallet credited via $channel!"
@@ -382,18 +384,16 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
                 _statusMessage.value = it.message
             }
             res
-        } finally {
-            _isBusy.value = false
         }
-    }
 
     suspend fun loadBillPlans(category: BillCategoryType, providerCode: String): List<BillPlan> {
         return repository.fetchLiveBillPlans(category, providerCode)
     }
 
-    suspend fun validateCustomer(category: BillCategoryType, provider: BillProvider, customerId: String): CustomerValidationInfo {
-        return repository.validateCustomer(category, provider, customerId)
-    }
+    suspend fun validateCustomer(category: BillCategoryType, provider: BillProvider, customerId: String): CustomerValidationInfo =
+        withBusy("Verifying customer details...") {
+            repository.validateCustomer(category, provider, customerId)
+        }
 
     suspend fun payBill(
         category: BillCategoryType,
@@ -403,20 +403,15 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
         amount: Double,
         meterType: String?,
         pinInput: String?
-    ): Result<WalletTransaction> {
-        _isBusy.value = true
-        return try {
-            val res = repository.executeBillPayment(category, provider, plan, customerId, amount, meterType, pinInput)
-            res.onSuccess { tx ->
-                _selectedReceiptTx.value = tx
-                _statusMessage.value = "${tx.serviceName} completed successfully!"
-            }.onFailure {
-                _statusMessage.value = it.message
-            }
-            res
-        } finally {
-            _isBusy.value = false
+    ): Result<WalletTransaction> = withBusy("Processing ${category.label.lowercase()} payment...") {
+        val res = repository.executeBillPayment(category, provider, plan, customerId, amount, meterType, pinInput)
+        res.onSuccess { tx ->
+            _selectedReceiptTx.value = tx
+            _statusMessage.value = "${tx.serviceName} completed successfully!"
+        }.onFailure {
+            _statusMessage.value = it.message
         }
+        res
     }
 
     suspend fun runVerification(
@@ -428,11 +423,11 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
         extraGender: String = "Male",
         extraDob: String = "15-04-1994",
         extraBank: String = ""
-    ): Result<VerificationRecord> {
-        _isBusy.value = true
+    ): Result<VerificationRecord> = withBusy("Validating input & wallet funds...") {
         _verificationStepIndex.value = 1
-        return try {
+        try {
             _verificationStepIndex.value = 2
+            _busyMessage.value = "Verifying identity record securely..."
             val res = repository.executeVerification(
                 serviceType = serviceType,
                 primaryInput = primaryInput,
@@ -451,6 +446,7 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
                     // For all NIN & BVN slips/cards: do NOT show returned data preview.
                     // Immediately overlay (including portrait) and auto-download PDF to device, then open action modal.
                     _verificationStepIndex.value = 3
+                    _busyMessage.value = "Generating & downloading PDF..."
                     val serverBytes = runCatching { repository.fetchServerSlipPdfBytes(record.id) }.getOrNull()
                     val downloadRes = PdfExportHelper.prepareAndDownloadVerificationSlip(
                         getApplication(),
@@ -477,13 +473,11 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
             res
         } finally {
             _verificationStepIndex.value = 0
-            _isBusy.value = false
         }
     }
 
-    suspend fun submitManualService(service: ServiceItem, fieldValues: Map<String, String>): Result<CacFilingApplication> {
-        _isBusy.value = true
-        return try {
+    suspend fun submitManualService(service: ServiceItem, fieldValues: Map<String, String>): Result<CacFilingApplication> =
+        withBusy("Submitting ${service.name}...") {
             val res = repository.submitManualService(service, fieldValues)
             res.onSuccess { app ->
                 _statusMessage.value = "Submitted ${app.serviceName} (${app.id})."
@@ -491,10 +485,7 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
                 _statusMessage.value = it.message
             }
             res
-        } finally {
-            _isBusy.value = false
         }
-    }
 
     fun updatePinRequired(pinRequired: Boolean): Result<UserProfile> {
         val res = repository.setPinRequiredForTransactions(pinRequired)
@@ -510,9 +501,8 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
         return res
     }
 
-    suspend fun requestSecurityOtp(purpose: String = "SECURITY_UPDATE"): Result<String> {
-        _isBusy.value = true
-        return try {
+    suspend fun requestSecurityOtp(purpose: String = "SECURITY_UPDATE"): Result<String> =
+        withBusy("Sending security OTP...") {
             val res = repository.requestSecurityOtp(purpose)
             res.onSuccess { msg ->
                 _statusMessage.value = msg
@@ -520,14 +510,10 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
                 _statusMessage.value = err.message
             }
             res
-        } finally {
-            _isBusy.value = false
         }
-    }
 
-    suspend fun verifyOtpAndChangePassword(otpCode: String, newPassword: String): Result<String> {
-        _isBusy.value = true
-        return try {
+    suspend fun verifyOtpAndChangePassword(otpCode: String, newPassword: String): Result<String> =
+        withBusy("Updating password...") {
             val res = repository.verifyOtpAndChangePassword(otpCode, newPassword)
             res.onSuccess { msg ->
                 _statusMessage.value = msg
@@ -535,14 +521,10 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
                 _statusMessage.value = err.message
             }
             res
-        } finally {
-            _isBusy.value = false
         }
-    }
 
-    suspend fun verifyOtpAndSetTransactionPin(otpCode: String, newPin: String): Result<UserProfile> {
-        _isBusy.value = true
-        return try {
+    suspend fun verifyOtpAndSetTransactionPin(otpCode: String, newPin: String): Result<UserProfile> =
+        withBusy("Saving transaction PIN...") {
             val res = repository.verifyOtpAndSetTransactionPin(otpCode, newPin)
             res.onSuccess {
                 _statusMessage.value = "4-digit Transaction PIN saved and verified."
@@ -550,14 +532,10 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
                 _statusMessage.value = err.message
             }
             res
-        } finally {
-            _isBusy.value = false
         }
-    }
 
-    suspend fun saveCustomBackendUrl(rawUrl: String?, providersOnly: Boolean): Result<CloudSyncState> {
-        _isBusy.value = true
-        return try {
+    suspend fun saveCustomBackendUrl(rawUrl: String?, providersOnly: Boolean): Result<CloudSyncState> =
+        withBusy("Updating server connection...") {
             val res = repository.saveCustomBackendUrl(rawUrl, providersOnly)
             res.onSuccess { state ->
                 _customBackendUrl.value = repository.getCustomBackendUrl()
@@ -571,10 +549,7 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
                 _statusMessage.value = err.message
             }
             res
-        } finally {
-            _isBusy.value = false
         }
-    }
 
     fun updateCacStatus(appId: String, status: String) {
         repository.updateCacApplicationStatus(appId, status)

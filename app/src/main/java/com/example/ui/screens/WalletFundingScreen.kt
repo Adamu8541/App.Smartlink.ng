@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -37,7 +36,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,7 +51,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.model.TransactionType
 import com.example.ui.SmartLinkViewModel
 import com.example.ui.components.QrCodeCard
 import com.example.ui.components.copyToClipboard
@@ -73,19 +70,10 @@ fun WalletFundingScreen(
     val context = LocalContext.current
     val user by viewModel.currentUser.collectAsStateWithLifecycle()
     val hideBalance by viewModel.hideBalance.collectAsStateWithLifecycle()
-    val transactions by viewModel.transactions.collectAsStateWithLifecycle()
     val activeUser = user ?: return
     val virtualAccount = remember(activeUser.uid) { viewModel.getVirtualAccount(activeUser) }
 
     var showAccountQr by remember { mutableStateOf(false) }
-
-    LaunchedEffect(activeUser.uid) {
-        viewModel.refreshHistorySilently()
-    }
-
-    val fundingHistory = remember(transactions) {
-        transactions.filter { it.type == TransactionType.WALLET_FUNDING }
-    }
 
     LazyColumn(
         modifier = modifier
@@ -247,68 +235,6 @@ fun WalletFundingScreen(
                             Spacer(Modifier.width(6.dp))
                             Text("Account QR")
                         }
-                    }
-                }
-            }
-        }
-
-        item {
-            Text("Funding History", style = MaterialTheme.typography.titleMedium)
-        }
-
-        if (fundingHistory.isEmpty()) {
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = "No wallet funding transactions yet",
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                        Text(
-                            text = "Bank transfers sent to your ${virtualAccount.bankName} virtual account (${virtualAccount.accountNumber}) will appear here automatically.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        } else {
-            items(fundingHistory, key = { it.id }) { tx ->
-                Card(
-                    onClick = { viewModel.openReceipt(tx) },
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(tx.serviceName, style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                text = "${tx.recipientDetails.ifBlank { "Wallet Funding" }} • ${Formatters.formatDateTime(tx.createdAt)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Text(
-                            text = "+${Formatters.formatNaira(tx.amount, true)}",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = EmeraldSuccess,
-                            fontWeight = FontWeight.Bold
-                        )
                     }
                 }
             }

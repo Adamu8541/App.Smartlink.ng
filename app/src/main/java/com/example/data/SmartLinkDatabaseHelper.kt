@@ -22,7 +22,11 @@ class SmartLinkDatabaseHelper(context: Context) : SQLiteOpenHelper(
 ) {
     companion object {
         private const val DATABASE_NAME = "smartlink_ng.db"
-        private const val DATABASE_VERSION = 5
+        private const val DATABASE_VERSION = 7
+    }
+
+    init {
+        runCatching { setWriteAheadLoggingEnabled(true) }
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -94,7 +98,14 @@ class SmartLinkDatabaseHelper(context: Context) : SQLiteOpenHelper(
                 photo_base64 TEXT NOT NULL DEFAULT '',
                 surname TEXT NOT NULL DEFAULT '',
                 first_name TEXT NOT NULL DEFAULT '',
-                middle_name TEXT NOT NULL DEFAULT ''
+                middle_name TEXT NOT NULL DEFAULT '',
+                marital_status TEXT NOT NULL DEFAULT '',
+                enrolment_institution TEXT NOT NULL DEFAULT '',
+                enrolment_branch TEXT NOT NULL DEFAULT '',
+                origin_state TEXT NOT NULL DEFAULT '',
+                origin_lga TEXT NOT NULL DEFAULT '',
+                residence_state TEXT NOT NULL DEFAULT '',
+                residence_lga TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
@@ -142,6 +153,14 @@ class SmartLinkDatabaseHelper(context: Context) : SQLiteOpenHelper(
             )
             """.trimIndent()
         )
+        createPerformanceIndexes(db)
+    }
+
+    private fun createPerformanceIndexes(db: SQLiteDatabase) {
+        runCatching { db.execSQL("CREATE INDEX IF NOT EXISTS idx_transactions_user_created ON transactions(user_id, created_at DESC)") }
+        runCatching { db.execSQL("CREATE INDEX IF NOT EXISTS idx_verifications_user_created ON verifications(user_id, created_at DESC)") }
+        runCatching { db.execSQL("CREATE INDEX IF NOT EXISTS idx_cac_user_created ON cac_applications(user_id, created_at DESC)") }
+        runCatching { db.execSQL("CREATE INDEX IF NOT EXISTS idx_activity_user_created ON activity_events(user_id, created_at DESC)") }
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -175,6 +194,29 @@ class SmartLinkDatabaseHelper(context: Context) : SQLiteOpenHelper(
             runCatching { db.execSQL("ALTER TABLE verifications ADD COLUMN surname TEXT NOT NULL DEFAULT ''") }
             runCatching { db.execSQL("ALTER TABLE verifications ADD COLUMN first_name TEXT NOT NULL DEFAULT ''") }
             runCatching { db.execSQL("ALTER TABLE verifications ADD COLUMN middle_name TEXT NOT NULL DEFAULT ''") }
+        }
+        if (oldVersion < 6) {
+            runCatching { db.execSQL("ALTER TABLE verifications ADD COLUMN marital_status TEXT NOT NULL DEFAULT ''") }
+            runCatching { db.execSQL("ALTER TABLE verifications ADD COLUMN enrolment_institution TEXT NOT NULL DEFAULT ''") }
+            runCatching { db.execSQL("ALTER TABLE verifications ADD COLUMN enrolment_branch TEXT NOT NULL DEFAULT ''") }
+            runCatching { db.execSQL("ALTER TABLE verifications ADD COLUMN origin_state TEXT NOT NULL DEFAULT ''") }
+            runCatching { db.execSQL("ALTER TABLE verifications ADD COLUMN origin_lga TEXT NOT NULL DEFAULT ''") }
+            runCatching { db.execSQL("ALTER TABLE verifications ADD COLUMN residence_state TEXT NOT NULL DEFAULT ''") }
+            runCatching { db.execSQL("ALTER TABLE verifications ADD COLUMN residence_lga TEXT NOT NULL DEFAULT ''") }
+        }
+        if (oldVersion < 7) {
+            createPerformanceIndexes(db)
+        }
+    }
+
+    fun runInTransaction(block: () -> Unit) {
+        val db = writableDatabase
+        db.beginTransactionNonExclusive()
+        try {
+            block()
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
         }
     }
 
@@ -440,6 +482,13 @@ class SmartLinkDatabaseHelper(context: Context) : SQLiteOpenHelper(
             put("surname", v.surname)
             put("first_name", v.firstName)
             put("middle_name", v.middleName)
+            put("marital_status", v.maritalStatus)
+            put("enrolment_institution", v.enrolmentInstitution)
+            put("enrolment_branch", v.enrolmentBranch)
+            put("origin_state", v.originState)
+            put("origin_lga", v.originLga)
+            put("residence_state", v.residenceState)
+            put("residence_lga", v.residenceLga)
         }
         writableDatabase.insertWithOnConflict("verifications", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
@@ -455,6 +504,13 @@ class SmartLinkDatabaseHelper(context: Context) : SQLiteOpenHelper(
                 val surnameIdx = c.getColumnIndex("surname")
                 val firstNameIdx = c.getColumnIndex("first_name")
                 val middleNameIdx = c.getColumnIndex("middle_name")
+                val maritalIdx = c.getColumnIndex("marital_status")
+                val instIdx = c.getColumnIndex("enrolment_institution")
+                val branchIdx = c.getColumnIndex("enrolment_branch")
+                val originStateIdx = c.getColumnIndex("origin_state")
+                val originLgaIdx = c.getColumnIndex("origin_lga")
+                val resStateIdx = c.getColumnIndex("residence_state")
+                val resLgaIdx = c.getColumnIndex("residence_lga")
                 list.add(
                     VerificationRecord(
                         id = c.getString(c.getColumnIndexOrThrow("id")),
@@ -481,7 +537,14 @@ class SmartLinkDatabaseHelper(context: Context) : SQLiteOpenHelper(
                         photoBase64 = if (photoIdx >= 0) c.getString(photoIdx).orEmpty() else "",
                         surname = if (surnameIdx >= 0) c.getString(surnameIdx).orEmpty() else "",
                         firstName = if (firstNameIdx >= 0) c.getString(firstNameIdx).orEmpty() else "",
-                        middleName = if (middleNameIdx >= 0) c.getString(middleNameIdx).orEmpty() else ""
+                        middleName = if (middleNameIdx >= 0) c.getString(middleNameIdx).orEmpty() else "",
+                        maritalStatus = if (maritalIdx >= 0) c.getString(maritalIdx).orEmpty() else "",
+                        enrolmentInstitution = if (instIdx >= 0) c.getString(instIdx).orEmpty() else "",
+                        enrolmentBranch = if (branchIdx >= 0) c.getString(branchIdx).orEmpty() else "",
+                        originState = if (originStateIdx >= 0) c.getString(originStateIdx).orEmpty() else "",
+                        originLga = if (originLgaIdx >= 0) c.getString(originLgaIdx).orEmpty() else "",
+                        residenceState = if (resStateIdx >= 0) c.getString(resStateIdx).orEmpty() else "",
+                        residenceLga = if (resLgaIdx >= 0) c.getString(resLgaIdx).orEmpty() else ""
                     )
                 )
             }

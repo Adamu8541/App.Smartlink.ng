@@ -1,5 +1,6 @@
 package com.example.ui.navigation
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -60,6 +61,7 @@ import androidx.navigation.toRoute
 import com.example.model.ServiceItem
 import com.example.ui.SmartLinkViewModel
 import com.example.ui.components.DownloadedSlipActionModal
+import com.example.ui.components.FullScreenProcessingOverlay
 import com.example.ui.components.TransactionReceiptDialog
 import com.example.ui.components.VerificationSlipDialog
 import com.example.ui.screens.AuthScreen
@@ -130,8 +132,14 @@ fun AppNavigation(viewModel: SmartLinkViewModel) {
     val lastAutoSavedSlipPath by viewModel.lastAutoSavedSlipPath.collectAsStateWithLifecycle()
     val downloadedSlipModal by viewModel.downloadedSlipModal.collectAsStateWithLifecycle()
     val showBiometricSetupPrompt by viewModel.showBiometricSetupPrompt.collectAsStateWithLifecycle()
+    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val busyMessage by viewModel.busyMessage.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
+
+    BackHandler(enabled = isBusy) {
+        // Prevent back navigation while a processing operation is active
+    }
 
     LaunchedEffect(statusMessage) {
         statusMessage?.let { msg ->
@@ -149,9 +157,11 @@ fun AppNavigation(viewModel: SmartLinkViewModel) {
     val focusManager = LocalFocusManager.current
     val textToolbar = LocalTextToolbar.current
 
-    LaunchedEffect(backStackEntry?.id, selectedReceiptTx, selectedVerificationRecord, downloadedSlipModal) {
-        textToolbar.hide()
-        focusManager.clearFocus(force = true)
+    LaunchedEffect(backStackEntry?.id, selectedReceiptTx, selectedVerificationRecord, downloadedSlipModal, isBusy) {
+        if (isBusy || backStackEntry?.id != null) {
+            textToolbar.hide()
+            focusManager.clearFocus(force = true)
+        }
     }
 
     val topDestinations = remember {
@@ -371,7 +381,10 @@ fun AppNavigation(viewModel: SmartLinkViewModel) {
         TransactionReceiptDialog(
             transaction = tx,
             onDismiss = { viewModel.dismissReceipt() },
-            onCopied = { msg -> viewModel.postMessage(msg) }
+            onCopied = { msg -> viewModel.postMessage(msg) },
+            onBusyChange = { busy, msg ->
+                if (busy) viewModel.beginBusy(msg) else viewModel.endBusy()
+            }
         )
     }
 
@@ -381,7 +394,10 @@ fun AppNavigation(viewModel: SmartLinkViewModel) {
             autoSavedLocation = lastAutoSavedSlipPath,
             onDismiss = { viewModel.dismissVerificationSlip() },
             onCopied = { msg -> viewModel.postMessage(msg) },
-            onFetchServerPdf = { slipId -> viewModel.fetchServerSlipPdfBytes(slipId) }
+            onFetchServerPdf = { slipId -> viewModel.fetchServerSlipPdfBytes(slipId) },
+            onBusyChange = { busy, msg ->
+                if (busy) viewModel.beginBusy(msg) else viewModel.endBusy()
+            }
         )
     }
 
@@ -390,7 +406,10 @@ fun AppNavigation(viewModel: SmartLinkViewModel) {
             state = modalState,
             userEmail = currentUser?.email.orEmpty(),
             onDismiss = { viewModel.dismissDownloadedSlipModal() },
-            onMessage = { msg -> viewModel.postMessage(msg) }
+            onMessage = { msg -> viewModel.postMessage(msg) },
+            onBusyChange = { busy, msg ->
+                if (busy) viewModel.beginBusy(msg) else viewModel.endBusy()
+            }
         )
     }
 
@@ -490,4 +509,9 @@ fun AppNavigation(viewModel: SmartLinkViewModel) {
             )
         }
     }
+
+    FullScreenProcessingOverlay(
+        visible = isBusy,
+        message = busyMessage
+    )
 }

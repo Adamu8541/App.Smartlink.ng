@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -74,7 +73,6 @@ import com.example.model.FieldType
 import com.example.ui.SmartLinkViewModel
 import com.example.ui.components.ServiceIconBox
 import com.example.ui.components.openWhatsAppDesk
-import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.EmeraldSuccess
 import com.example.util.Formatters
 
@@ -89,7 +87,6 @@ fun ManualServiceScreen(
     val context = LocalContext.current
     val service = remember(serviceId) { viewModel.findServiceById(serviceId) }
     val user by viewModel.currentUser.collectAsStateWithLifecycle()
-    val filings by viewModel.cacApplications.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
@@ -104,12 +101,6 @@ fun ManualServiceScreen(
     }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var submittedRef by remember { mutableStateOf<String?>(null) }
-    val serviceFilings = remember(filings, service.id) {
-        filings.filter { app ->
-            app.serviceId == service.id ||
-                (service.id.startsWith("cac_") && app.serviceId.startsWith("cac_"))
-        }
-    }
 
     LazyColumn(
         modifier = modifier
@@ -326,46 +317,6 @@ fun ManualServiceScreen(
                                 service.actionLabel
                             }
                             Text(submitLabel)
-                        }
-                    }
-                }
-            }
-        }
-
-        if (serviceFilings.isNotEmpty()) {
-            item {
-                Text("Submitted Applications", style = MaterialTheme.typography.titleMedium)
-            }
-            items(serviceFilings.take(6), key = { it.id }) { app ->
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(app.proposedName1, style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                text = "${app.serviceName} • ${app.id}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Surface(
-                            color = if (app.status == "APPROVED") EmeraldSuccess.copy(alpha = 0.14f) else AmberAccent.copy(alpha = 0.14f),
-                            shape = RoundedCornerShape(50)
-                        ) {
-                            Text(
-                                text = app.status,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (app.status == "APPROVED") EmeraldSuccess else AmberAccent,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
                         }
                     }
                 }

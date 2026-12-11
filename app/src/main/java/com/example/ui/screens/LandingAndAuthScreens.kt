@@ -122,12 +122,9 @@ private data class HeroSlide(
 fun LandingScreen(
     onSignInClick: () -> Unit,
     onRegisterClick: () -> Unit,
-    onOpenLegal: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onOpenLegal: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    var expandedFaqIndex by remember { mutableStateOf<Int?>(0) }
-
     val heroSlides = remember {
         listOf(
             HeroSlide(
@@ -161,15 +158,6 @@ fun LandingScreen(
                 pagerState.animateScrollToPage(nextPage)
             }
         }
-    }
-
-    val faqs = remember {
-        listOf(
-            "Are NIN and BVN verifications instant?" to "Yes. SmartLink NG performs real-time identity queries with deterministic tracking IDs, QR verification seals, and downloadable slip previews in seconds.",
-            "How does wallet funding work?" to "Each registered account receives a dedicated PalmPay Virtual NUBAN account. Transfers and card top-ups credit your Naira wallet immediately.",
-            "Can I register my Business Name or LTD Company?" to "Yes. Submit Business Name (₦28,000) or Limited Company (₦35,000) filings directly inside the app with live status tracking, or reach our CAC NGO & SCUML WhatsApp desk.",
-            "Is my identity data NDPA 2023 compliant?" to "Smart Link Computer Business (CAC RC 9347502) strictly enforces user consent before identity queries and masks stored identifiers."
-        )
     }
 
     Box(
@@ -228,7 +216,7 @@ fun LandingScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(bannerHeight)
-                                .background(Color(0xFFF3F8FF))
+                                .background(NavyDeep)
                         ) {
                             HorizontalPager(
                                 state = pagerState,
@@ -370,120 +358,6 @@ fun LandingScreen(
                 MetricTile("NDPA", "2023 Compliant", Modifier.weight(1f))
             }
 
-            // Core Capabilities Preview
-            Text(
-                text = "Core Platform Services",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                LandingFeatureRow(
-                    icon = Icons.Default.Fingerprint,
-                    title = "NIN, BVN & Slip Generation",
-                    subtitle = "Regular and Premium CR80 Plastic identity slips with QR seals."
-                )
-                LandingFeatureRow(
-                    icon = Icons.Default.Business,
-                    title = "CAC Verification & Incorporation",
-                    subtitle = "Instant RC/BN checks, Business Name & LTD filings."
-                )
-                LandingFeatureRow(
-                    icon = Icons.Default.Bolt,
-                    title = "VTU Data, 12 DisCos & Exam PINs",
-                    subtitle = "Discounted MTN/Airtel/Glo/9mobile data, prepaid electricity tokens, DStv & WAEC/JAMB."
-                )
-            }
-
-            // FAQs
-            Text(
-                text = "Frequently Asked Questions",
-                style = MaterialTheme.typography.titleLarge
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                faqs.forEachIndexed { index, (question, answer) ->
-                    val expanded = expandedFaqIndex == index
-                    Card(
-                        onClick = { expandedFaqIndex = if (expanded) null else index },
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = question,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Icon(
-                                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                    contentDescription = if (expanded) "Collapse FAQ" else "Expand FAQ"
-                                )
-                            }
-                            if (expanded) {
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    text = answer,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Support & Legal Footer
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "Need Assistance?",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Text(
-                        text = "Smart Link Computer Business • +234 808 549 0982 • support@smartlinkng.com.ng",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = { openWhatsAppDesk(context, "General Portal Inquiry") },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("landing_whatsapp_button")
-                        ) {
-                            Icon(Icons.Default.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("WhatsApp Desk")
-                        }
-                        OutlinedButton(
-                            onClick = onOpenLegal,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("landing_legal_button")
-                        ) {
-                            Icon(Icons.Default.Gavel, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Legal Center")
-                        }
-                    }
-                }
-            }
             Spacer(Modifier.height(20.dp))
         }
     }
@@ -513,44 +387,6 @@ private fun MetricTile(value: String, label: String, modifier: Modifier = Modifi
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-        }
-    }
-}
-
-@Composable
-private fun LandingFeatureRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String
-) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(icon, contentDescription = title, tint = MaterialTheme.colorScheme.primary)
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(text = title, style = MaterialTheme.typography.titleSmall)
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
         }
     }
 }

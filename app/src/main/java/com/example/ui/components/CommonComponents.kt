@@ -5,6 +5,9 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.graphics.drawable.ColorDrawable
+import android.view.ViewGroup
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -13,9 +16,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -58,6 +63,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -66,6 +72,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,9 +87,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -91,6 +103,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import com.example.model.ServiceCategory
 import com.example.model.ServiceItem
 import com.example.model.TransactionStatus
@@ -380,7 +393,8 @@ fun ServiceCatalogCard(
 fun TransactionReceiptDialog(
     transaction: WalletTransaction,
     onDismiss: () -> Unit,
-    onCopied: (String) -> Unit
+    onCopied: (String) -> Unit,
+    onBusyChange: ((Boolean, String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -390,7 +404,7 @@ fun TransactionReceiptDialog(
     }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isExportingPdf) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Card(
@@ -534,10 +548,15 @@ fun TransactionReceiptDialog(
                         onClick = {
                             scope.launch {
                                 isExportingPdf = true
-                                PdfExportHelper.saveTransactionReceiptPdf(context, transaction)
-                                    .onSuccess { res -> onCopied("Saved PDF to ${res.displayLocation}") }
-                                    .onFailure { err -> onCopied("PDF export error: ${err.message}") }
-                                isExportingPdf = false
+                                onBusyChange?.invoke(true, "Generating receipt PDF...")
+                                try {
+                                    PdfExportHelper.saveTransactionReceiptPdf(context, transaction)
+                                        .onSuccess { res -> onCopied("Saved PDF to ${res.displayLocation}") }
+                                        .onFailure { err -> onCopied("PDF export error: ${err.message}") }
+                                } finally {
+                                    isExportingPdf = false
+                                    onBusyChange?.invoke(false, "")
+                                }
                             }
                         },
                         modifier = Modifier
@@ -554,12 +573,17 @@ fun TransactionReceiptDialog(
                         onClick = {
                             scope.launch {
                                 isExportingPdf = true
-                                PdfExportHelper.createTransactionReceiptShareUri(context, transaction)
-                                    .onSuccess { (uri, _) ->
-                                        PdfExportHelper.sharePdf(context, uri, "SmartLink Receipt - ${transaction.reference}")
-                                    }
-                                    .onFailure { err -> onCopied("PDF share error: ${err.message}") }
-                                isExportingPdf = false
+                                onBusyChange?.invoke(true, "Preparing receipt PDF...")
+                                try {
+                                    PdfExportHelper.createTransactionReceiptShareUri(context, transaction)
+                                        .onSuccess { (uri, _) ->
+                                            PdfExportHelper.sharePdf(context, uri, "SmartLink Receipt - ${transaction.reference}")
+                                        }
+                                        .onFailure { err -> onCopied("PDF share error: ${err.message}") }
+                                } finally {
+                                    isExportingPdf = false
+                                    onBusyChange?.invoke(false, "")
+                                }
                             }
                         },
                         modifier = Modifier
@@ -647,7 +671,8 @@ fun VerificationSlipDialog(
     autoSavedLocation: String? = null,
     onDismiss: () -> Unit,
     onCopied: (String) -> Unit,
-    onFetchServerPdf: (suspend (String) -> ByteArray?)? = null
+    onFetchServerPdf: (suspend (String) -> ByteArray?)? = null,
+    onBusyChange: ((Boolean, String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -693,11 +718,26 @@ fun VerificationSlipDialog(
         if (d.length == 11) "${d.substring(0, 4)} ${d.substring(4, 7)} ${d.substring(7, 11)}" else record.verifiedId
     }
     val qrPayload = remember(record.id) {
-        "SMARTLINK_VERIFICATION|REF=${record.reference}|TRK=${record.trackingId}|TYPE=${record.serviceType.name}|NAME=${record.fullName}|ID=${record.maskedId}"
+        if (record.serviceType == com.example.model.VerificationType.CAC) {
+            "SMARTLINK_VERIFICATION|REF=${record.reference}|TRK=${record.trackingId}|TYPE=${record.serviceType.name}|NAME=${record.fullName}|ID=${record.maskedId}"
+        } else {
+            val names = ninPremiumNames ?: Formatters.resolveOverlayNames(
+                surname = record.surname,
+                firstName = record.firstName,
+                otherName = record.middleName,
+                fullName = record.fullName
+            )
+            com.example.util.IdentitySlipPdfOverlay.generateIdentitySlipQrPayload(
+                firstName = names.givenNamesLine.ifBlank { names.firstName },
+                lastName = names.topSurnameLine,
+                dateOfBirth = record.dateOfBirth,
+                nin = record.verifiedId
+            )
+        }
     }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isExportingPdf) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Card(
@@ -912,11 +952,16 @@ fun VerificationSlipDialog(
                         onClick = {
                             scope.launch {
                                 isExportingPdf = true
-                                val serverBytes = onFetchServerPdf?.invoke(record.id)
-                                PdfExportHelper.saveVerificationSlipPdf(context, record, serverBytes)
-                                    .onSuccess { res -> onCopied("Saved PDF to ${res.displayLocation}") }
-                                    .onFailure { err -> onCopied("PDF export error: ${err.message}") }
-                                isExportingPdf = false
+                                onBusyChange?.invoke(true, "Generating verification PDF...")
+                                try {
+                                    val serverBytes = onFetchServerPdf?.invoke(record.id)
+                                    PdfExportHelper.saveVerificationSlipPdf(context, record, serverBytes)
+                                        .onSuccess { res -> onCopied("Saved PDF to ${res.displayLocation}") }
+                                        .onFailure { err -> onCopied("PDF export error: ${err.message}") }
+                                } finally {
+                                    isExportingPdf = false
+                                    onBusyChange?.invoke(false, "")
+                                }
                             }
                         },
                         modifier = Modifier
@@ -933,13 +978,18 @@ fun VerificationSlipDialog(
                         onClick = {
                             scope.launch {
                                 isExportingPdf = true
-                                val serverBytes = onFetchServerPdf?.invoke(record.id)
-                                PdfExportHelper.createVerificationSlipShareUri(context, record, serverBytes)
-                                    .onSuccess { (uri, _) ->
-                                        PdfExportHelper.openPdf(context, uri, "SmartLink Slip - ${record.trackingId}")
-                                    }
-                                    .onFailure { err -> onCopied("PDF open error: ${err.message}") }
-                                isExportingPdf = false
+                                onBusyChange?.invoke(true, "Preparing verification PDF...")
+                                try {
+                                    val serverBytes = onFetchServerPdf?.invoke(record.id)
+                                    PdfExportHelper.createVerificationSlipShareUri(context, record, serverBytes)
+                                        .onSuccess { (uri, _) ->
+                                            PdfExportHelper.openPdf(context, uri, "SmartLink Slip - ${record.trackingId}")
+                                        }
+                                        .onFailure { err -> onCopied("PDF open error: ${err.message}") }
+                                } finally {
+                                    isExportingPdf = false
+                                    onBusyChange?.invoke(false, "")
+                                }
                             }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = headerBg),
@@ -977,13 +1027,18 @@ fun VerificationSlipDialog(
                         onClick = {
                             scope.launch {
                                 isExportingPdf = true
-                                val serverBytes = onFetchServerPdf?.invoke(record.id)
-                                PdfExportHelper.createVerificationSlipShareUri(context, record, serverBytes)
-                                    .onSuccess { (uri, _) ->
-                                        PdfExportHelper.sharePdf(context, uri, "SmartLink Verification Slip - ${record.trackingId}")
-                                    }
-                                    .onFailure { err -> onCopied("PDF share error: ${err.message}") }
-                                isExportingPdf = false
+                                onBusyChange?.invoke(true, "Preparing PDF for sharing...")
+                                try {
+                                    val serverBytes = onFetchServerPdf?.invoke(record.id)
+                                    PdfExportHelper.createVerificationSlipShareUri(context, record, serverBytes)
+                                        .onSuccess { (uri, _) ->
+                                            PdfExportHelper.sharePdf(context, uri, "SmartLink Verification Slip - ${record.trackingId}")
+                                        }
+                                        .onFailure { err -> onCopied("PDF share error: ${err.message}") }
+                                } finally {
+                                    isExportingPdf = false
+                                    onBusyChange?.invoke(false, "")
+                                }
                             }
                         },
                         modifier = Modifier
@@ -1028,7 +1083,8 @@ fun DownloadedSlipActionModal(
     state: DownloadedSlipModalState,
     userEmail: String,
     onDismiss: () -> Unit,
-    onMessage: (String) -> Unit
+    onMessage: (String) -> Unit,
+    onBusyChange: ((Boolean, String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1040,16 +1096,21 @@ fun DownloadedSlipActionModal(
         if (destUri != null) {
             scope.launch {
                 isSavingCopy = true
-                PdfExportHelper.writePdfBytesToUri(context, destUri, state.pdfBytes)
-                    .onSuccess { onMessage("PDF saved to selected folder (${state.fileName}).") }
-                    .onFailure { err -> onMessage("Save PDF error: ${err.message}") }
-                isSavingCopy = false
+                onBusyChange?.invoke(true, "Saving PDF...")
+                try {
+                    PdfExportHelper.writePdfBytesToUri(context, destUri, state.pdfBytes)
+                        .onSuccess { onMessage("PDF saved to selected folder (${state.fileName}).") }
+                        .onFailure { err -> onMessage("Save PDF error: ${err.message}") }
+                } finally {
+                    isSavingCopy = false
+                    onBusyChange?.invoke(false, "")
+                }
             }
         }
     }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSavingCopy) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)
     ) {
         Card(
@@ -1152,10 +1213,15 @@ fun DownloadedSlipActionModal(
                             }.onFailure {
                                 scope.launch {
                                     isSavingCopy = true
-                                    PdfExportHelper.savePdfBytesToDownloads(context, state.fileName, state.pdfBytes)
-                                        .onSuccess { res -> onMessage("Saved PDF to ${res.displayLocation}") }
-                                        .onFailure { err -> onMessage("Save PDF error: ${err.message}") }
-                                    isSavingCopy = false
+                                    onBusyChange?.invoke(true, "Saving PDF to Downloads...")
+                                    try {
+                                        PdfExportHelper.savePdfBytesToDownloads(context, state.fileName, state.pdfBytes)
+                                            .onSuccess { res -> onMessage("Saved PDF to ${res.displayLocation}") }
+                                            .onFailure { err -> onMessage("Save PDF error: ${err.message}") }
+                                    } finally {
+                                        isSavingCopy = false
+                                        onBusyChange?.invoke(false, "")
+                                    }
                                 }
                             }
                         },
@@ -1242,3 +1308,106 @@ fun DownloadedSlipActionModal(
         }
     }
 }
+
+@Composable
+fun FullScreenProcessingOverlay(
+    visible: Boolean,
+    message: String = "Processing..."
+) {
+    if (!visible) return
+
+    Dialog(
+        onDismissRequest = { /* Intentionally blocked until processing finishes */ },
+        properties = DialogProperties(
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false,
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        val view = LocalView.current
+        SideEffect {
+            val window = (view.parent as? DialogWindowProvider)?.window
+            window?.apply {
+                setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                setDimAmount(0f)
+                setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+            }
+        }
+
+        BackHandler(enabled = true) {
+            // Block Back button while processing
+        }
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.56f))
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+                        }
+                    }
+                }
+                .semantics(mergeDescendants = true) {
+                    contentDescription = message.ifBlank { "Processing, please wait" }
+                }
+                .testTag("global_processing_overlay"),
+            contentAlignment = Alignment.Center
+        ) {
+            val circleSize = (minOf(maxWidth, maxHeight) / 7f).coerceAtLeast(44.dp)
+            val ringStroke = (circleSize * 0.085f).coerceIn(3.5.dp, 6.dp)
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 8.dp,
+                    shadowElevation = 12.dp,
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    ),
+                    modifier = Modifier
+                        .size(circleSize)
+                        .testTag("global_processing_circle")
+                ) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(5.dp),
+                            strokeWidth = ringStroke,
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.primaryContainer
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                    shadowElevation = 4.dp
+                ) {
+                    Text(
+                        text = message.ifBlank { "Processing..." },
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                            .testTag("global_processing_message")
+                    )
+                }
+            }
+        }
+    }
+}
+

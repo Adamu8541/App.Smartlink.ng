@@ -158,7 +158,14 @@ data class VerificationRecord(
     val photoBase64: String = "",
     val surname: String = "",
     val firstName: String = "",
-    val middleName: String = ""
+    val middleName: String = "",
+    val maritalStatus: String = "",
+    val enrolmentInstitution: String = "",
+    val enrolmentBranch: String = "",
+    val originState: String = "",
+    val originLga: String = "",
+    val residenceState: String = "",
+    val residenceLga: String = ""
 )
 
 @Serializable

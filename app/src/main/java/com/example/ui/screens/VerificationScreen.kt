@@ -18,13 +18,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
@@ -74,7 +72,6 @@ import com.example.model.VerificationType
 import com.example.ui.SmartLinkViewModel
 import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.EmeraldSuccess
-import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.NimcGreen
 import com.example.util.Formatters
 import kotlinx.coroutines.launch
@@ -87,13 +84,9 @@ fun VerificationScreen(
     modifier: Modifier = Modifier
 ) {
     val user by viewModel.currentUser.collectAsStateWithLifecycle()
-    val verifications by viewModel.verifications.collectAsStateWithLifecycle()
     val vmStepIndex by viewModel.verificationStepIndex.collectAsStateWithLifecycle()
+    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val coroutineScope = rememberCoroutineScope()
-
-    LaunchedEffect(user?.uid) {
-        viewModel.refreshHistorySilently()
-    }
 
     val initialType = remember(initialServiceId) {
         when (initialServiceId) {
@@ -156,28 +149,6 @@ fun VerificationScreen(
     val activeFee = selectedSlip?.price ?: selectedType.defaultFee
     val walletBalance = user?.walletBalance ?: 0.0
     val isComingSoon = selectedType == VerificationType.NIN_PHONE || selectedType == VerificationType.NIN_DEMOGRAPHY
-
-    val filteredVerifications = remember(verifications, selectedType) {
-        verifications.filter { rec ->
-            val isSuccessful = !rec.status.contains("FAIL", ignoreCase = true) &&
-                !rec.status.contains("INVALID", ignoreCase = true)
-            val matchesCategory = when (selectedType) {
-                VerificationType.CAC -> rec.serviceType == VerificationType.CAC
-                VerificationType.BVN, VerificationType.BVN_PHONE ->
-                    rec.serviceType == VerificationType.BVN || rec.serviceType == VerificationType.BVN_PHONE
-                VerificationType.NIN, VerificationType.NIN_PHONE, VerificationType.NIN_DEMOGRAPHY ->
-                    rec.serviceType == VerificationType.NIN ||
-                        rec.serviceType == VerificationType.NIN_PHONE ||
-                        rec.serviceType == VerificationType.NIN_DEMOGRAPHY
-            }
-            isSuccessful && matchesCategory
-        }
-    }
-    val recentSectionTitle = when (selectedType) {
-        VerificationType.CAC -> "Recent CAC Verifications"
-        VerificationType.BVN, VerificationType.BVN_PHONE -> "Recent BVN Identity Slips"
-        else -> "Recent NIN Identity Slips"
-    }
 
     val inputLabel = when (selectedType) {
         VerificationType.NIN -> "11-Digit National Identification Number (NIN)"
@@ -631,7 +602,7 @@ fun VerificationScreen(
                     }
 
                     Button(
-                        enabled = !isProcessing,
+                        enabled = !isProcessing && !isBusy,
                         onClick = {
                             errorMessage = null
                             if (!ndpaConsent) {
@@ -675,72 +646,6 @@ fun VerificationScreen(
                         Spacer(Modifier.width(8.dp))
                         Text(actionLabel)
                     }
-                    }
-                }
-            }
-        }
-
-        // Recent Verifications filtered to the selected identity/corporate category
-        item {
-            Text(recentSectionTitle, style = MaterialTheme.typography.titleMedium)
-        }
-        if (filteredVerifications.isEmpty()) {
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "No ${recentSectionTitle.removePrefix("Recent ").lowercase()} generated yet.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(16.dp)
-                    )
-                }
-            }
-        } else {
-            items(filteredVerifications.take(5), key = { it.id }) { record ->
-                Card(
-                    onClick = { viewModel.openVerificationSlip(record) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("ver_history_card_${record.id}"),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Badge,
-                            contentDescription = record.serviceTitle,
-                            tint = NimcGreen,
-                            modifier = Modifier.size(30.dp)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(record.fullName, style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                text = "${record.serviceTitle} • ${record.slipFormat}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = "Ref: ${record.reference} • ${Formatters.formatDateTime(record.createdAt)}",
-                                fontFamily = JetBrainsMonoFontFamily,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.Default.CheckCircle,
-                            contentDescription = "Verified",
-                            tint = EmeraldSuccess
-                        )
                     }
                 }
             }

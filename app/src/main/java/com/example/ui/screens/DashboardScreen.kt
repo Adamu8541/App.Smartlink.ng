@@ -96,7 +96,6 @@ fun DashboardScreen(
     val hideBalance by viewModel.hideBalance.collectAsStateWithLifecycle()
     val isDarkMode by viewModel.isDarkMode.collectAsStateWithLifecycle()
     val cacApps by viewModel.cacApplications.collectAsStateWithLifecycle()
-    val transactions by viewModel.transactions.collectAsStateWithLifecycle()
 
     val activeUser = user ?: return
     val isAdmin = activeUser.role == UserRole.ADMIN || activeUser.role == UserRole.SUPER_ADMIN || activeUser.role == UserRole.STAFF
@@ -453,47 +452,6 @@ fun DashboardScreen(
                                 }
                             }
                         }
-                    }
-                }
-            }
-        }
-
-        // Recent Activity Summary
-        if (transactions.isNotEmpty()) {
-            item {
-                Text("Recent Wallet Activity", style = MaterialTheme.typography.titleMedium)
-            }
-            items(transactions.take(4), key = { it.id }) { tx ->
-                Card(
-                    onClick = { viewModel.openReceipt(tx) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("dashboard_tx_${tx.id}"),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(tx.serviceName, style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                text = "${tx.reference} • ${Formatters.formatDateTime(tx.createdAt)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        val isCredit = tx.type == com.example.model.TransactionType.WALLET_FUNDING
-                        Text(
-                            text = (if (isCredit) "+" else "-") + Formatters.formatNaira(tx.amount + tx.fee),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = if (isCredit) EmeraldSuccess else MaterialTheme.colorScheme.onSurface,
-                            fontWeight = FontWeight.Bold
-                        )
                     }
                 }
             }

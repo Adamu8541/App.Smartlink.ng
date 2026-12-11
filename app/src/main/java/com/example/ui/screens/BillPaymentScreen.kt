@@ -598,10 +598,12 @@ fun BillPaymentScreen(
         val requiresPin = activeUser?.pinRequiredForTransactions == true && activeUser.hasTransactionPin
         AlertDialog(
             onDismissRequest = {
-                textToolbar.hide()
-                focusManager.clearFocus(force = true)
-                dialogError = null
-                showConfirmDialog = false
+                if (!isBusy) {
+                    textToolbar.hide()
+                    focusManager.clearFocus(force = true)
+                    dialogError = null
+                    showConfirmDialog = false
+                }
             },
             title = {
                 Text(if (selectedCategory == BillCategoryType.DATA) "Confirm Data Purchase" else "Confirm Bill Payment")
@@ -713,6 +715,7 @@ fun BillPaymentScreen(
             },
             dismissButton = {
                 TextButton(
+                    enabled = !isBusy,
                     onClick = {
                         textToolbar.hide()
                         focusManager.clearFocus(force = true)
