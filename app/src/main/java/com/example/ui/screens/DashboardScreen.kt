@@ -188,21 +188,21 @@ fun DashboardScreen(
             }
         }
 
-        // Compact Navy Wallet Card (~1/3 reduced height)
+        // Navy Wallet Card
         item {
             Surface(
                 shape = MaterialTheme.shapes.large,
                 color = NavyDeep,
-                shadowElevation = 2.dp,
+                shadowElevation = 3.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(Brush.linearGradient(listOf(NavyDeep, NavyPrimary, BlueAccent)))
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .padding(horizontal = 18.dp, vertical = 18.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -210,7 +210,7 @@ fun DashboardScreen(
                         ) {
                             Column(
                                 modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -220,7 +220,7 @@ fun DashboardScreen(
                                         imageVector = Icons.Default.AccountBalanceWallet,
                                         contentDescription = null,
                                         tint = EmeraldSuccess,
-                                        modifier = Modifier.size(15.dp)
+                                        modifier = Modifier.size(16.dp)
                                     )
                                     Text(
                                         text = "AVAILABLE WALLET BALANCE",
@@ -231,7 +231,7 @@ fun DashboardScreen(
                                 Text(
                                     text = if (hideBalance) "₦ •••••••" else Formatters.formatNaira(activeUser.walletBalance, true),
                                     fontFamily = FontFamily.SansSerif,
-                                    style = MaterialTheme.typography.headlineSmall,
+                                    style = MaterialTheme.typography.headlineMedium,
                                     color = Color.White,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.testTag("dashboard_wallet_balance")
@@ -253,10 +253,12 @@ fun DashboardScreen(
                             text = "Virtual Account: ${virtualAccount.bankName} • ${virtualAccount.accountNumber}",
                             fontFamily = JetBrainsMonoFontFamily,
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.85f),
+                            color = Color.White.copy(alpha = 0.88f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+
+                        Spacer(Modifier.height(2.dp))
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
