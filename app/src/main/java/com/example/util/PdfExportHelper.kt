@@ -19,6 +19,7 @@ import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import com.example.model.TransactionStatus
 import com.example.model.VerificationRecord
+import com.example.model.VerificationType
 import com.example.model.WalletTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -44,8 +45,7 @@ object PdfExportHelper {
         serverPdfBytes: ByteArray? = null
     ): Result<Pair<PdfExportResult, ByteArray>> = withContext(Dispatchers.IO) {
         runCatching {
-            val safeRef = sanitizeFilePart(record.reference)
-            val fileName = "SmartLink_Slip_${safeRef}.pdf"
+            val fileName = buildVerificationSlipPdfFileName(record)
             val bytes = serverPdfBytes ?: renderDocumentToBytes(generateVerificationSlipDocument(context, record))
             val exportResult = writePdfToDownloads(context, fileName, bytes)
             exportResult to bytes
@@ -58,8 +58,7 @@ object PdfExportHelper {
         serverPdfBytes: ByteArray? = null
     ): Result<PdfExportResult> = withContext(Dispatchers.IO) {
         runCatching {
-            val safeRef = sanitizeFilePart(record.reference)
-            val fileName = "SmartLink_Slip_${safeRef}.pdf"
+            val fileName = buildVerificationSlipPdfFileName(record)
             val bytes = serverPdfBytes ?: renderDocumentToBytes(generateVerificationSlipDocument(context, record))
             writePdfToDownloads(context, fileName, bytes)
         }
@@ -95,8 +94,7 @@ object PdfExportHelper {
         serverPdfBytes: ByteArray? = null
     ): Result<Pair<Uri, String>> = withContext(Dispatchers.IO) {
         runCatching {
-            val safeRef = sanitizeFilePart(record.reference)
-            val fileName = "SmartLink_Slip_${safeRef}.pdf"
+            val fileName = buildVerificationSlipPdfFileName(record)
             val bytes = serverPdfBytes ?: renderDocumentToBytes(generateVerificationSlipDocument(context, record))
             val uri = writePdfToCacheForSharing(context, fileName, bytes)
             uri to fileName
@@ -494,7 +492,60 @@ object PdfExportHelper {
         return if (end > 3) text.substring(0, end) + "..." else text.take(3)
     }
 
+    fun buildVerificationSlipPdfFileName(record: VerificationRecord): String {
+        val isBvn = record.serviceType == VerificationType.BVN ||
+            record.serviceType == VerificationType.BVN_PHONE
+        val isCac = record.serviceType == VerificationType.CAC
+        val fmt = record.slipFormat.trim()
+
+        val slipTypeLabel = when {
+            isCac -> {
+                if (fmt.isNotBlank() && !fmt.equals("Official Registry Report", ignoreCase = true)) {
+                    fmt
+                } else {
+                    "CAC Slip"
+                }
+            }
+            isBvn -> when {
+                fmt.contains("Card", ignoreCase = true) && fmt.contains("BVN", ignoreCase = true) -> fmt
+                fmt.contains("Card", ignoreCase = true) -> "BVN Premium Card"
+                fmt.contains("Regular", ignoreCase = true) -> "BVN Slip"
+                fmt.isBlank() || fmt.equals("Official Registry Report", ignoreCase = true) -> "BVN Slip"
+                fmt.contains("BVN", ignoreCase = true) -> fmt
+                else -> "BVN $fmt"
+            }
+            else -> when {
+                fmt.contains("Regular", ignoreCase = true) -> "Regular Slip"
+                fmt.contains("Improved", ignoreCase = true) -> "Improved Slip"
+                fmt.contains("Premium", ignoreCase = true) ||
+                    fmt.contains("Card", ignoreCase = true) ||
+                    fmt.contains("White", ignoreCase = true) -> "Premium Card"
+                fmt.isBlank() || fmt.equals("Official Registry Report", ignoreCase = true) -> "NIN Slip"
+                else -> fmt
+            }
+        }
+
+        val cleanSlipType = sanitizeFileLabel(slipTypeLabel, fallback = "Verification Slip")
+        val rawId = record.verifiedId.trim().takeIf { it.isNotBlank() && !it.all { ch -> ch == '*' } }
+            ?: record.maskedId.trim().takeIf { it.isNotBlank() && !it.all { ch -> ch == '*' } }
+            ?: record.trackingId.trim().takeIf { it.isNotBlank() }
+            ?: record.reference.trim()
+        val cleanId = sanitizeFilePart(rawId)
+
+        return "$cleanSlipType $cleanId.pdf"
+    }
+
+    private fun sanitizeFileLabel(raw: String, fallback: String): String {
+        return raw.replace(Regex("[^A-Za-z0-9 _-]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .ifBlank { fallback }
+    }
+
     private fun sanitizeFilePart(raw: String): String {
-        return raw.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "DOC" }
+        return raw.replace(Regex("[^A-Za-z0-9_-]"), "_")
+            .replace(Regex("_+"), "_")
+            .trim('_')
+            .ifBlank { "DOC" }
     }
 }
