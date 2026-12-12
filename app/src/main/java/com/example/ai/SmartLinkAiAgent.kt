@@ -11,6 +11,7 @@ import com.example.model.WalletTransaction
 import com.example.network.AiChatHistoryTurnDto
 import com.example.util.Formatters
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
@@ -403,6 +404,13 @@ class SmartLinkAiAgent {
             serverResult.exceptionOrNull()?.let { err ->
                 Log.i(TAG, "Backend AI router unavailable (${err.message}); falling back to Firebase AI Logic.")
             }
+        }
+
+        val isClientAiConfigured = runCatching { FirebaseApp.getInstance() }.isSuccess
+        if (!isClientAiConfigured) {
+            throw IOException(
+                "Smart Link AI server could not be reached right now. Please check your connection or contact Admin via WhatsApp ($ADMIN_WHATSAPP_DISPLAY) or Email ($ADMIN_EMAIL)."
+            )
         }
 
         val recentHistory = recentTurns.map { msg ->

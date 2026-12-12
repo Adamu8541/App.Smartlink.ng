@@ -3,7 +3,6 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.secrets)
-    alias(libs.plugins.google.services)
 }
 
 android {
@@ -98,4 +97,16 @@ dependencies {
 secrets {
     propertiesFileName = ".env"
     defaultPropertiesFileName = ".env.example"
+}
+
+val hasGoogleServicesJson = listOf(
+    file("google-services.json"),
+    file("src/debug/google-services.json"),
+    file("src/release/google-services.json")
+).any { it.exists() }
+
+if (hasGoogleServicesJson) {
+    apply(plugin = "com.google.gms.google-services")
+} else {
+    logger.warn("app/google-services.json not found; building without Google Services plugin.")
 }
