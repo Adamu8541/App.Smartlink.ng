@@ -10,11 +10,11 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.aistudio.smartlinkng.qvxkmp"
+        applicationId = "ng.com.smartlinkng"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 20
+        versionName = "8"
 
         vectorDrawables {
             useSupportLibrary = true

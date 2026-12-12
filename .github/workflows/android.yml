@@ -47,6 +47,71 @@ jobs:
       - name: Build Release APK & App Bundle
         run: ./gradlew assembleRelease bundleRelease --no-daemon --stacktrace -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8"
 
+      - name: Sign Release APK & App Bundle
+        id: sign_release
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYSTORE_FILE="$RUNNER_TEMP/release.keystore"
+          ALIGNED_APK="$RUNNER_TEMP/app-release-aligned.apk"
+          trap 'rm -f "$KEYSTORE_FILE" "$ALIGNED_APK"' EXIT
+
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ]; then
+            echo "::warning::Release signing secrets not configured; keeping unsigned release outputs."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ -z "$ANDROID_KEY_PASSWORD" ]; then
+            export ANDROID_KEY_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
+          fi
+
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_FILE"
+
+          BUILD_TOOLS_DIR="$ANDROID_HOME/build-tools/36.0.0"
+          UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+          SIGNED_APK="app/build/outputs/apk/release/app-release.apk"
+          RELEASE_AAB="app/build/outputs/bundle/release/app-release.aab"
+
+          "$BUILD_TOOLS_DIR/zipalign" -p -f 4 "$UNSIGNED_APK" "$ALIGNED_APK"
+          "$BUILD_TOOLS_DIR/apksigner" sign \
+            --ks "$KEYSTORE_FILE" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --key-pass env:ANDROID_KEY_PASSWORD \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out "$SIGNED_APK" \
+            "$ALIGNED_APK"
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose "$SIGNED_APK"
+
+          KEY_INFO=$(keytool -list -v \
+            -keystore "$KEYSTORE_FILE" \
+            -storepass:env ANDROID_KEYSTORE_PASSWORD \
+            -alias "$ANDROID_KEY_ALIAS")
+          if echo "$KEY_INFO" | grep -qiE "Subject Public Key Algorithm:.*\bEC\b|Signature algorithm name:.*ECDSA"; then
+            SIGALG="SHA256withECDSA"
+          else
+            SIGALG="SHA256withRSA"
+          fi
+
+          jarsigner -verbose \
+            -sigalg "$SIGALG" \
+            -digestalg SHA-256 \
+            -keystore "$KEYSTORE_FILE" \
+            -storepass:env ANDROID_KEYSTORE_PASSWORD \
+            -keypass:env ANDROID_KEY_PASSWORD \
+            "$RELEASE_AAB" \
+            "$ANDROID_KEY_ALIAS"
+          jarsigner -verify "$RELEASE_AAB"
+
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
       - name: Upload Debug APK
         uses: actions/upload-artifact@v7
         with:
@@ -54,7 +119,16 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
+      - name: Upload Release APK (Signed)
+        if: steps.sign_release.outputs.signed == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: SmartLink-NG-release-apk-signed
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+
       - name: Upload Release APK (Unsigned)
+        if: steps.sign_release.outputs.signed != 'true'
         uses: actions/upload-artifact@v7
         with:
           name: SmartLink-NG-release-apk-unsigned
@@ -68,9 +142,18 @@ jobs:
           path: app/build/outputs/bundle/debug/app-debug.aab
           if-no-files-found: error
 
-      - name: Upload Release App Bundle (AAB)
+      - name: Upload Release App Bundle (Signed AAB)
+        if: steps.sign_release.outputs.signed == 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: SmartLink-NG-release-aab
+          name: SmartLink-NG-release-aab-signed
+          path: app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+
+      - name: Upload Release App Bundle (Unsigned AAB)
+        if: steps.sign_release.outputs.signed != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: SmartLink-NG-release-aab-unsigned
           path: app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error
