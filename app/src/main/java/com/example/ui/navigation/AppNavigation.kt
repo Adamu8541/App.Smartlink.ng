@@ -11,7 +11,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -66,6 +68,7 @@ import com.example.model.ServiceItem
 import com.example.ui.SmartLinkViewModel
 import com.example.ui.components.DownloadedSlipActionModal
 import com.example.ui.components.FullScreenProcessingOverlay
+import com.example.ui.components.NetworkStatusBanner
 import com.example.ui.components.TransactionReceiptDialog
 import com.example.ui.theme.GoldAccent
 import com.example.ui.theme.NavyPrimary
@@ -142,6 +145,7 @@ fun AppNavigation(viewModel: SmartLinkViewModel) {
     val showBiometricSetupPrompt by viewModel.showBiometricSetupPrompt.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val busyMessage by viewModel.busyMessage.collectAsStateWithLifecycle()
+    val networkStatus by viewModel.networkStatus.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -261,36 +265,49 @@ fun AppNavigation(viewModel: SmartLinkViewModel) {
                 }
             }
         ) { innerPadding ->
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
                     .consumeWindowInsets(innerPadding)
             ) {
-                if (showAppChrome && useNavRail) {
-                    NavigationRail {
-                        topDestinations.forEach { item ->
-                            val selected = currentDest?.hasRoute(item.route::class) == true
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = { navigateTopLevel(item.route) },
-                                icon = { Icon(item.icon, contentDescription = item.label) },
-                                label = { Text(item.label) },
-                                colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = GoldAccent,
-                                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                                    indicatorColor = NavyPrimary,
-                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                ),
-                                modifier = Modifier.testTag("${item.testTag}_rail")
-                            )
+                NetworkStatusBanner(
+                    state = networkStatus,
+                    onRecheckClick = { viewModel.recheckNetworkStatus() }
+                )
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    if (showAppChrome && useNavRail) {
+                        NavigationRail {
+                            topDestinations.forEach { item ->
+                                val selected = currentDest?.hasRoute(item.route::class) == true
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = { navigateTopLevel(item.route) },
+                                    icon = { Icon(item.icon, contentDescription = item.label) },
+                                    label = { Text(item.label) },
+                                    colors = NavigationRailItemDefaults.colors(
+                                        selectedIconColor = GoldAccent,
+                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                        indicatorColor = NavyPrimary,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    ),
+                                    modifier = Modifier.testTag("${item.testTag}_rail")
+                                )
+                            }
                         }
                     }
-                }
 
-                Box(modifier = Modifier.weight(1f)) {
-                    NavHost(
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    ) {
+                        NavHost(
                         navController = navController,
                         startDestination = startDestination
                     ) {
@@ -432,6 +449,7 @@ fun AppNavigation(viewModel: SmartLinkViewModel) {
             }
         }
     }
+}
 
     selectedReceiptTx?.let { tx ->
         TransactionReceiptDialog(

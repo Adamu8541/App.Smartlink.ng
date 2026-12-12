@@ -8,4 +8,10 @@
     <string name="action_share_pdf">Share PDF</string>
     <string name="action_open_pdf">Open PDF</string>
     <string name="action_sync_cloud">Sync Cloud</string>
+    <string name="network_status_offline">You are offline</string>
+    <string name="network_status_offline_detail">Check your mobile data or Wi-Fi connection</string>
+    <string name="network_status_back_online">You are back online</string>
+    <string name="network_status_back_online_detail">Connection restored</string>
+    <string name="network_status_poor">Poor network connection</string>
+    <string name="network_status_poor_detail">Slow connection detected — checking until normal</string>
 </resources>

@@ -25,6 +25,8 @@ import com.example.model.VerificationType
 import com.example.model.VirtualAccountInfo
 import com.example.model.WalletTransaction
 import com.example.network.CloudSyncState
+import com.example.network.NetworkMonitor
+import com.example.network.NetworkStatusUiState
 import com.example.util.BiometricAuthHelper
 import com.example.util.PdfExportHelper
 import kotlinx.coroutines.CancellationException
@@ -60,6 +62,18 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
     val biometricSavedEmail: StateFlow<String?> = repository.biometricSavedEmail
     val sessionTimeoutMinutes: StateFlow<Int> = repository.sessionTimeoutMinutes
     val supportedTimeoutOptions: List<Int> = SmartLinkRepository.SESSION_TIMEOUT_OPTIONS_MINUTES
+
+    private val networkMonitor = NetworkMonitor(application) {
+        viewModelScope.launch {
+            if (currentUser.value != null && !_isBusy.value && !repository.isServiceTransactionInFlight()) {
+                repository.syncCloudData(
+                    minIntervalMillis = 5_000L,
+                    allowDuringServiceTx = false
+                )
+            }
+        }
+    }
+    val networkStatus: StateFlow<NetworkStatusUiState> = networkMonitor.uiState
 
     private val _hideBalance = MutableStateFlow(false)
     val hideBalance: StateFlow<Boolean> = _hideBalance.asStateFlow()
@@ -158,6 +172,7 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun persistActivityOnBackground() {
+        networkMonitor.setForeground(false)
         repository.persistActivityOnBackground()
     }
 
@@ -170,11 +185,21 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun onForegroundResume() {
+        networkMonitor.setForeground(true)
         val expiredMessage = repository.onForegroundResume()
         if (expiredMessage != null) {
             clearActiveSessionModals()
             _statusMessage.value = expiredMessage
         }
+    }
+
+    fun recheckNetworkStatus() {
+        networkMonitor.recheckNow()
+    }
+
+    override fun onCleared() {
+        networkMonitor.close()
+        super.onCleared()
     }
 
     fun setSessionTimeoutMinutes(minutes: Int) {

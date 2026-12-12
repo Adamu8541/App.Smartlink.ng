@@ -8,10 +8,16 @@ import okhttp3.ConnectionPool
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
+import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.ResponseBody
 import okhttp3.logging.HttpLoggingInterceptor
+import java.io.IOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import retrofit2.Response
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
@@ -740,6 +746,46 @@ object NetworkModule {
         cookieStore.clear()
     }
 
+    private val networkQualityInterceptor = Interceptor { chain ->
+        val request = chain.request()
+        val path = request.url.encodedPath
+        val excludeLatency = path.contains("ai/chat", ignoreCase = true) ||
+            path.contains("pdf", ignoreCase = true)
+        val startNs = System.nanoTime()
+        try {
+            val response = chain.proceed(request)
+            val durationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs)
+            NetworkQualityTracker.report(
+                durationMs = durationMs,
+                isTimeout = false,
+                isConnectivityFailure = false,
+                excludeLatencyCheck = excludeLatency
+            )
+            response
+        } catch (timeout: SocketTimeoutException) {
+            val durationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs)
+            NetworkQualityTracker.report(
+                durationMs = durationMs,
+                isTimeout = true,
+                isConnectivityFailure = false,
+                excludeLatencyCheck = excludeLatency
+            )
+            throw timeout
+        } catch (io: IOException) {
+            val durationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs)
+            val isConnectivity = io is UnknownHostException ||
+                io is ConnectException ||
+                io is NoRouteToHostException
+            NetworkQualityTracker.report(
+                durationMs = durationMs,
+                isTimeout = false,
+                isConnectivityFailure = isConnectivity,
+                excludeLatencyCheck = excludeLatency
+            )
+            throw io
+        }
+    }
+
     val httpClient: OkHttpClient by lazy {
         val logging = HttpLoggingInterceptor().apply {
             // BASIC level logs method, URL, status code only — never headers or payloads containing tokens/PINs
@@ -752,6 +798,7 @@ object NetworkModule {
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
+            .addInterceptor(networkQualityInterceptor)
             .addInterceptor(logging)
             .build()
     }
