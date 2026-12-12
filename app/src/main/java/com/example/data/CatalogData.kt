@@ -13,6 +13,14 @@ object CatalogData {
 
     val ninSlipOptions = listOf(
         SlipFormatOption(
+            id = "NIN_REGULAR",
+            name = "Regular Slip",
+            badge = "Standard",
+            price = 180.0,
+            dimensions = "A4 Portrait",
+            description = "Official NIMC Regular Verification Slip"
+        ),
+        SlipFormatOption(
             id = "NIN_PREMIUM_WHITE",
             name = "Premium Card",
             badge = "Premium",
@@ -23,6 +31,14 @@ object CatalogData {
     )
 
     val bvnSlipOptions = listOf(
+        SlipFormatOption(
+            id = "BVN_SLIP",
+            name = "BVN Slip",
+            badge = "Standard",
+            price = 180.0,
+            dimensions = "A4 Portrait",
+            description = "Official BVN Verification Slip"
+        ),
         SlipFormatOption(
             id = "BVN_CARD",
             name = "Premium Card",

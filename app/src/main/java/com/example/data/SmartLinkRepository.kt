@@ -4436,13 +4436,19 @@ class SmartLinkRepository(context: Context) {
         }
 
         val body = response.body()
+        if (body?.bool("success", "ok") == false || !body?.str("error").isNullOrBlank()) {
+            return@withContext Result.failure(
+                IllegalStateException(body?.str("error", "message") ?: "Backend AI router returned an error.")
+            )
+        }
         val dataObj = body?.obj("data", "result")
         val reply = body?.str("reply", "text", "message", "answer", "content")
             ?: dataObj?.str("reply", "text", "message", "answer", "content")
 
         val clean = reply?.trim().orEmpty()
-        if (clean.isBlank()) {
-            return@withContext Result.failure(IllegalStateException("Backend AI router returned empty reply."))
+        val lower = clean.lowercase()
+        if (clean.isBlank() || (("configure" in lower || "missing" in lower || "not set" in lower) && "key" in lower)) {
+            return@withContext Result.failure(IllegalStateException("Backend AI router unavailable or missing key."))
         }
         Result.success(clean)
     }

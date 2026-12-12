@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -54,13 +56,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -105,18 +110,26 @@ fun VerificationScreen(
     var extraGender by remember { mutableStateOf("Male") }
     var extraDob by remember { mutableStateOf("15-04-1994") }
 
-    val slipOptions = remember(selectedType, initialServiceId) {
+    val slipOptions = remember(selectedType) {
         when {
-            selectedType == VerificationType.NIN || selectedType == VerificationType.NIN_PHONE || selectedType == VerificationType.NIN_DEMOGRAPHY -> {
-                if (initialServiceId == "id_slip_gen") CatalogData.ninSlipOptions else CatalogData.ninSlipOptions
-            }
-            selectedType == VerificationType.BVN || selectedType == VerificationType.BVN_PHONE -> CatalogData.bvnSlipOptions
+            selectedType == VerificationType.NIN ||
+                selectedType == VerificationType.NIN_PHONE ||
+                selectedType == VerificationType.NIN_DEMOGRAPHY -> CatalogData.ninSlipOptions
+            selectedType == VerificationType.BVN ||
+                selectedType == VerificationType.BVN_PHONE -> CatalogData.bvnSlipOptions
             else -> emptyList()
         }
     }
 
-    var selectedSlipId by remember(slipOptions, initialServiceId) {
-        mutableStateOf(slipOptions.firstOrNull()?.id ?: "DIGITAL_REPORT")
+    var selectedSlipId by remember(slipOptions, initialServiceId, selectedType) {
+        val defaultId = when {
+            initialServiceId == "id_slip_gen" && selectedType == VerificationType.NIN ->
+                slipOptions.firstOrNull { it.id == "NIN_PREMIUM_WHITE" }?.id
+            initialServiceId == "id_premium_slip" && selectedType == VerificationType.BVN ->
+                slipOptions.firstOrNull { it.id == "BVN_CARD" }?.id
+            else -> slipOptions.firstOrNull()?.id
+        }
+        mutableStateOf(defaultId ?: "DIGITAL_REPORT")
     }
 
     var ndpaConsent by remember { mutableStateOf(false) }
@@ -133,7 +146,9 @@ fun VerificationScreen(
 
     val selectedSlip = slipOptions.firstOrNull { it.id == selectedSlipId }
     val previewDrawableRes = when (selectedSlip?.id) {
+        "NIN_REGULAR" -> R.drawable.slip_preview_nin_regular
         "NIN_PREMIUM_WHITE" -> R.drawable.slip_preview_nin_premium
+        "BVN_SLIP" -> R.drawable.slip_preview_bvn_slip
         "BVN_CARD" -> R.drawable.slip_preview_bvn_card
         else -> null
     }
@@ -294,29 +309,95 @@ fun VerificationScreen(
                         else -> null
                     }
 
-                    OutlinedTextField(
-                        value = primaryInput,
-                        onValueChange = { input ->
-                            primaryInput = when (selectedType) {
-                                VerificationType.NIN, VerificationType.BVN ->
-                                    Formatters.filterDigits(input, 11)
-                                VerificationType.NIN_PHONE, VerificationType.BVN_PHONE ->
-                                    Formatters.filterNigerianPhoneInput(input)
-                                else -> input
+                    var isPrimaryInputFocused by remember { mutableStateOf(false) }
+                    val fieldShape = RoundedCornerShape(8.dp)
+                    val borderColor = if (isPrimaryInputFocused) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.88f)
+                    }
+                    val borderWidth = if (isPrimaryInputFocused) 2.dp else 1.5.dp
+
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            BasicTextField(
+                                value = primaryInput,
+                                onValueChange = { input ->
+                                    primaryInput = when (selectedType) {
+                                        VerificationType.NIN, VerificationType.BVN ->
+                                            Formatters.filterDigits(input, 11)
+                                        VerificationType.NIN_PHONE, VerificationType.BVN_PHONE ->
+                                            Formatters.filterNigerianPhoneInput(input)
+                                        else -> input
+                                    }
+                                    errorMessage = null
+                                },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                    color = MaterialTheme.colorScheme.onSurface
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = if (useNumberPad) KeyboardType.Number else KeyboardType.Text
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 8.dp)
+                                    .onFocusChanged { isPrimaryInputFocused = it.isFocused }
+                                    .testTag("verification_primary_input"),
+                                decorationBox = { innerTextField ->
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(MaterialTheme.colorScheme.surface, fieldShape)
+                                            .border(borderWidth, borderColor, fieldShape)
+                                            .padding(horizontal = 16.dp, vertical = 16.dp),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        if (primaryInput.isEmpty()) {
+                                            Text(
+                                                text = inputPlaceholder,
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        innerTextField()
+                                    }
+                                }
+                            )
+
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(start = 12.dp, end = 12.dp)
+                            ) {
+                                Text(
+                                    text = inputLabel,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isPrimaryInputFocused) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 4.dp)
+                                )
                             }
-                            errorMessage = null
-                        },
-                        label = { Text(inputLabel) },
-                        placeholder = { Text(inputPlaceholder) },
-                        supportingText = supportingRule?.let { hint -> { Text(hint) } },
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = if (useNumberPad) KeyboardType.Number else KeyboardType.Text
-                        ),
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("verification_primary_input")
-                    )
+                        }
+
+                        if (supportingRule != null) {
+                            Text(
+                                text = supportingRule,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 16.dp, top = 4.dp)
+                            )
+                        }
+                    }
 
                     val isNinOrBvnType = selectedType in listOf(
                         VerificationType.NIN,
@@ -524,7 +605,7 @@ fun VerificationScreen(
                                 modifier = Modifier.testTag("verification_ndpa_checkbox")
                             )
                             Text(
-                                text = "I confirm data-owner consent for this verification.",
+                                text = "I confirm I have the owner's permission to verify this ID.",
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.weight(1f)
                             )
@@ -554,7 +635,7 @@ fun VerificationScreen(
                                         .size(18.dp)
                                 )
                                 Text(
-                                    text = "Invalid NIN/BVN lookup fee: ₦50. Verified PDF downloads automatically.",
+                                    text = "Wrong NIN/BVN costs ₦50. Verified PDF downloads automatically.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
@@ -582,7 +663,7 @@ fun VerificationScreen(
                         onClick = {
                             errorMessage = null
                             if (!ndpaConsent) {
-                                errorMessage = "Please confirm NDPA 2023 identity-owner consent before proceeding."
+                                errorMessage = "Please tick the box to confirm you have the owner's permission."
                                 return@Button
                             }
                             val inputCheck = Formatters.validateVerificationInput(selectedType, primaryInput)

@@ -37,12 +37,13 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 
 private const val TAG = "SmartLinkAiAgent"
-private const val MODEL_ATTEMPT_TIMEOUT_MS = 22_000L
+private const val PRIMARY_TIMEOUT_MS = 25_000L
+private const val FALLBACK_TIMEOUT_MS = 35_000L
 private const val REMOTE_CONFIG_FETCH_TIMEOUT_MS = 2_000L
 private const val REMOTE_CONFIG_KEY_FREE_MODELS = "ai_free_model_candidates"
 
 private val FAILOVER_HTTP_STATUS_REGEX = Regex("\\b(?:404|429|503|504)\\b")
-private val NON_FAILOVER_HTTP_STATUS_REGEX = Regex("\\b(?:401|403)\\b")
+private val NON_FAILOVER_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
 private val FAILOVER_ERROR_PHRASES = listOf(
     "unavailable",
     "overloaded",
@@ -146,6 +147,8 @@ class SmartLinkAiAgent {
     private val modelCache = ConcurrentHashMap<ModelCacheKey, GenerativeModel>()
     @Volatile
     private var remoteConfigDefaultsApplied = false
+    @Volatile
+    private var cachedModelCandidates: List<String>? = null
 
     private val systemInstructionText: String by lazy {
         val servicesSummary = CatalogData.smartLinkServices.joinToString("\n") { svc ->
@@ -220,6 +223,8 @@ class SmartLinkAiAgent {
     }
 
     private suspend fun resolveFreeModelCandidates(): List<String> {
+        cachedModelCandidates?.let { return it }
+
         val remoteIds = runCatching {
             val rc = Firebase.remoteConfig
             if (!remoteConfigDefaultsApplied) {
@@ -247,7 +252,9 @@ class SmartLinkAiAgent {
             parseCandidateList(rc.getString(REMOTE_CONFIG_KEY_FREE_MODELS))
         }.getOrDefault(emptyList())
 
-        return (remoteIds + DEFAULT_FREE_MODEL_IDS).distinct()
+        return (remoteIds + DEFAULT_FREE_MODEL_IDS)
+            .distinct()
+            .also { cachedModelCandidates = it }
     }
 
     private fun getOrCreateModel(modelId: String, thinkingLevel: ThinkingLevel?): GenerativeModel {
@@ -342,12 +349,13 @@ class SmartLinkAiAgent {
     private suspend fun executeModelAttempt(
         modelId: String,
         thinkingLevel: ThinkingLevel?,
+        timeoutMs: Long,
         recentHistory: List<Content>,
         promptWithContext: String,
         onPartialText: (cleanPartial: String, routerLabel: String) -> Unit
     ): String {
         val model = getOrCreateModel(modelId = modelId, thinkingLevel = thinkingLevel)
-        return withTimeout(MODEL_ATTEMPT_TIMEOUT_MS) {
+        return withTimeout(timeoutMs) {
             val chat = model.startChat(history = recentHistory)
             val buffer = StringBuilder()
             chat.sendMessageStream(promptWithContext).collect { chunk ->
@@ -376,38 +384,34 @@ class SmartLinkAiAgent {
             .filter { it.text.isNotBlank() }
             .takeLast(MAX_HISTORY_TURNS)
 
-        if (backendChatCaller != null) {
-            onRouterState(GENERIC_ROUTER_LABEL, false)
-            val backendHistory = recentTurns.map { msg ->
-                AiChatHistoryTurnDto(
-                    role = if (msg.isUser) "user" else "model",
-                    text = msg.text
-                )
-            }
-            val serverResult = backendChatCaller(
-                sanitizedUserPrompt,
-                systemInstructionText,
-                sanitizedContext,
-                backendHistory
-            )
-            val serverReply = serverResult.getOrNull()?.trim().orEmpty()
-            if (serverReply.isNotBlank()) {
-                val (cleanText, actions) = parseResponseAndActions(serverReply)
-                return AiStreamOutcome(
-                    cleanText = cleanText,
-                    actions = actions,
-                    modelId = "backend-router",
-                    modelDisplayName = GENERIC_ROUTER_LABEL,
-                    didAutoSwitch = false
-                )
-            }
-            serverResult.exceptionOrNull()?.let { err ->
-                Log.i(TAG, "Backend AI router unavailable (${err.message}); falling back to Firebase AI Logic.")
-            }
-        }
-
         val isClientAiConfigured = runCatching { FirebaseApp.getInstance() }.isSuccess
         if (!isClientAiConfigured) {
+            if (backendChatCaller != null) {
+                onRouterState(GENERIC_ROUTER_LABEL, false)
+                val backendHistory = recentTurns.map { msg ->
+                    AiChatHistoryTurnDto(
+                        role = if (msg.isUser) "user" else "model",
+                        text = msg.text
+                    )
+                }
+                val serverResult = backendChatCaller(
+                    sanitizedUserPrompt,
+                    systemInstructionText,
+                    sanitizedContext,
+                    backendHistory
+                )
+                val serverReply = serverResult.getOrNull()?.trim().orEmpty()
+                if (serverReply.isNotBlank()) {
+                    val (cleanText, actions) = parseResponseAndActions(serverReply)
+                    return AiStreamOutcome(
+                        cleanText = cleanText,
+                        actions = actions,
+                        modelId = "backend-router",
+                        modelDisplayName = GENERIC_ROUTER_LABEL,
+                        didAutoSwitch = false
+                    )
+                }
+            }
             throw IOException(
                 "Smart Link AI server could not be reached right now. Please check your connection or contact Admin via WhatsApp ($ADMIN_WHATSAPP_DISPLAY) or Email ($ADMIN_EMAIL)."
             )
@@ -429,12 +433,14 @@ class SmartLinkAiAgent {
             currentCoroutineContext().ensureActive()
             onRouterState(GENERIC_ROUTER_LABEL, didAutoSwitch)
             val initialLevel = defaultThinkingLevelFor(modelId)
+            val attemptTimeoutMs = if (index == 0) PRIMARY_TIMEOUT_MS else FALLBACK_TIMEOUT_MS
 
             try {
                 val rawResponse = try {
                     executeModelAttempt(
                         modelId = modelId,
                         thinkingLevel = initialLevel,
+                        timeoutMs = attemptTimeoutMs,
                         recentHistory = recentHistory,
                         promptWithContext = promptWithContext,
                         onPartialText = onPartialText
@@ -445,6 +451,7 @@ class SmartLinkAiAgent {
                         executeModelAttempt(
                             modelId = modelId,
                             thinkingLevel = null,
+                            timeoutMs = attemptTimeoutMs,
                             recentHistory = recentHistory,
                             promptWithContext = promptWithContext,
                             onPartialText = onPartialText
