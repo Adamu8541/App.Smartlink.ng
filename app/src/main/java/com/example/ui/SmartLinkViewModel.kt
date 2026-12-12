@@ -104,6 +104,18 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             }
         }
+        viewModelScope.launch {
+            while (isActive) {
+                delay(30_000L)
+                if (currentUser.value != null && !_isBusy.value && !repository.isServiceTransactionInFlight()) {
+                    repository.syncCloudData(
+                        forceCatalog = true,
+                        minIntervalMillis = 28_000L,
+                        allowDuringServiceTx = false
+                    )
+                }
+            }
+        }
     }
 
     fun recordUserActivity() {
@@ -240,7 +252,7 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
                 val res = repository.syncCloudData(forceCatalog = true)
                 res.onSuccess { state ->
                     _statusMessage.value = if (state.isLiveSession) {
-                        "Synced live ledger & service catalog."
+                        "Synced live history & service catalog."
                     } else {
                         "Synced service catalog."
                     }
@@ -252,9 +264,14 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun refreshHistorySilently() {
+        if (_isBusy.value || repository.isServiceTransactionInFlight()) return
         repository.refreshUserCollections()
         viewModelScope.launch {
-            repository.syncCloudData(forceCatalog = false, minIntervalMillis = 15_000L)
+            repository.syncCloudData(
+                forceCatalog = false,
+                minIntervalMillis = 15_000L,
+                allowDuringServiceTx = false
+            )
         }
     }
 
@@ -386,8 +403,16 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
             res
         }
 
-    suspend fun loadBillPlans(category: BillCategoryType, providerCode: String): List<BillPlan> {
-        return repository.fetchLiveBillPlans(category, providerCode)
+    suspend fun loadBillProviders(category: BillCategoryType): List<BillProvider> {
+        return repository.fetchLiveBillProviders(category)
+    }
+
+    suspend fun loadBillPlans(
+        category: BillCategoryType,
+        providerCode: String,
+        forceRefresh: Boolean = true
+    ): List<BillPlan> {
+        return repository.fetchLiveBillPlans(category, providerCode, forceRefresh = forceRefresh)
     }
 
     suspend fun validateCustomer(category: BillCategoryType, provider: BillProvider, customerId: String): CustomerValidationInfo =
@@ -423,11 +448,9 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
         extraGender: String = "Male",
         extraDob: String = "15-04-1994",
         extraBank: String = ""
-    ): Result<VerificationRecord> = withBusy("Validating input & wallet funds...") {
+    ): Result<VerificationRecord> = withBusy("Processing...") {
         _verificationStepIndex.value = 1
         try {
-            _verificationStepIndex.value = 2
-            _busyMessage.value = "Verifying identity record securely..."
             val res = repository.executeVerification(
                 serviceType = serviceType,
                 primaryInput = primaryInput,
@@ -443,10 +466,6 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
                     _selectedVerificationRecord.value = record
                     _statusMessage.value = "${serviceType.title} verified!"
                 } else {
-                    // For all NIN & BVN slips/cards: do NOT show returned data preview.
-                    // Immediately overlay (including portrait) and auto-download PDF to device, then open action modal.
-                    _verificationStepIndex.value = 3
-                    _busyMessage.value = "Generating & downloading PDF..."
                     val serverBytes = runCatching { repository.fetchServerSlipPdfBytes(record.id) }.getOrNull()
                     val downloadRes = PdfExportHelper.prepareAndDownloadVerificationSlip(
                         getApplication(),
@@ -462,7 +481,7 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
                             displayLocation = exportRes.displayLocation,
                             pdfBytes = bytes
                         )
-                        _statusMessage.value = "${slipFormat} downloaded to ${exportRes.displayLocation}"
+                        _statusMessage.value = "PDF downloaded to ${exportRes.displayLocation}"
                     }.onFailure { err ->
                         _statusMessage.value = "PDF download failed: ${err.message}"
                     }
@@ -480,7 +499,7 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
         withBusy("Submitting ${service.name}...") {
             val res = repository.submitManualService(service, fieldValues)
             res.onSuccess { app ->
-                _statusMessage.value = "Submitted ${app.serviceName} (${app.id})."
+                _statusMessage.value = "${app.serviceName} request submitted successfully."
             }.onFailure {
                 _statusMessage.value = it.message
             }

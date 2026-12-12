@@ -8,6 +8,11 @@ val NavyDeep = Color(0xFF0A1E3F)
 val BlueAccent = Color(0xFF17407E)
 val NeutralContainer = Color(0xFFF1F5F9)
 
+// Gold Active Borders & Highlights
+val GoldAccent = Color(0xFFD4AF37)
+val GoldBright = Color(0xFFF5C542)
+val GoldSoft = Color(0xFFFEF3C7)
+
 // NIMC & Success Accents
 val EmeraldSuccess = Color(0xFF10B981)
 val EmeraldSoft = Color(0xFFD1FAE5)

@@ -96,6 +96,7 @@ import java.util.TimeZone
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 
 class SmartLinkRepository(context: Context) {
@@ -145,6 +146,7 @@ class SmartLinkRepository(context: Context) {
     private val missingSyncEndpoints = ConcurrentHashMap.newKeySet<String>()
     private val missingBillEndpoints = ConcurrentHashMap.newKeySet<String>()
     private val missingAuthEndpoints = ConcurrentHashMap.newKeySet<String>()
+    private val billProvidersCache = ConcurrentHashMap<String, List<BillProvider>>()
     private val billPlansCache = ConcurrentHashMap<String, Pair<Long, List<BillPlan>>>()
     private val validatedCustomerCache = ConcurrentHashMap<String, Pair<Long, CustomerValidationInfo>>()
 
@@ -168,6 +170,10 @@ class SmartLinkRepository(context: Context) {
 
     @Volatile
     private var syncInFlight: Boolean = false
+
+    private val activeServiceTxCount = AtomicInteger(0)
+
+    fun isServiceTransactionInFlight(): Boolean = activeServiceTxCount.get() > 0
 
     @Volatile
     private var lastActivityMillis: Long = 0L
@@ -365,6 +371,7 @@ class SmartLinkRepository(context: Context) {
         missingSyncEndpoints.clear()
         missingBillEndpoints.clear()
         missingAuthEndpoints.clear()
+        billProvidersCache.clear()
         billPlansCache.clear()
         validatedCustomerCache.clear()
     }
@@ -484,9 +491,13 @@ class SmartLinkRepository(context: Context) {
 
     suspend fun syncCloudData(
         forceCatalog: Boolean = false,
-        minIntervalMillis: Long = 0L
+        minIntervalMillis: Long = 0L,
+        allowDuringServiceTx: Boolean = false
     ): Result<CloudSyncState> = withContext(Dispatchers.IO) {
         val checkNow = System.currentTimeMillis()
+        if (!allowDuringServiceTx && activeServiceTxCount.get() > 0) {
+            return@withContext Result.success(_cloudSyncState.value)
+        }
         if (syncInFlight && !forceCatalog) {
             return@withContext Result.success(_cloudSyncState.value)
         }
@@ -499,7 +510,7 @@ class SmartLinkRepository(context: Context) {
             val now = System.currentTimeMillis()
             val shouldFetchCatalog = forceCatalog ||
                 lastCatalogSyncMillis == 0L ||
-                (now - lastCatalogSyncMillis) >= 5 * 60_000L
+                (now - lastCatalogSyncMillis) >= 28_000L
 
             var serviceCount = _cloudSyncState.value.liveServicesCount
             val providersList = _cloudSyncState.value.providerStatuses.toMutableList()
@@ -865,10 +876,12 @@ class SmartLinkRepository(context: Context) {
                     } else emptyList()
 
                     balanceDef.await()?.let { liveBal ->
-                        val updated = activeUser.copy(walletBalance = liveBal)
-                        db.updateUser(updated)
-                        _currentUser.value = updated
-                        activeUser = updated
+                        if (allowDuringServiceTx || activeServiceTxCount.get() == 0) {
+                            val updated = activeUser.copy(walletBalance = liveBal)
+                            db.updateUser(updated)
+                            _currentUser.value = updated
+                            activeUser = updated
+                        }
                     }
                     vaDef.await()?.let { va ->
                         cachedLiveVirtualAccount = va
@@ -922,6 +935,16 @@ class SmartLinkRepository(context: Context) {
                 }
 
                 // Persist all synced records inside a single SQLite transaction (1 fsync instead of 50+)
+                if (!allowDuringServiceTx && activeServiceTxCount.get() > 0) {
+                    val skipped = _cloudSyncState.value.copy(
+                        isSyncing = false,
+                        liveServicesCount = serviceCount,
+                        providerStatuses = providersList,
+                        lastError = null
+                    )
+                    _cloudSyncState.value = skipped
+                    return@withContext Result.success(skipped)
+                }
                 db.runInTransaction {
                     val seenTxKeys = HashSet<String>()
                     txRows.forEach { (sourceHint, o) ->
@@ -1947,68 +1970,242 @@ class SmartLinkRepository(context: Context) {
         Result.success(tx)
     }
 
-    suspend fun fetchLiveBillPlans(
-        category: BillCategoryType,
-        providerCode: String
-    ): List<BillPlan> = withContext(Dispatchers.IO) {
-        val cacheKey = "${category.name}:${providerCode.uppercase()}"
-        val now = System.currentTimeMillis()
-        billPlansCache[cacheKey]?.let { (cachedAt, cachedPlans) ->
-            if (now - cachedAt < 5 * 60_000L) {
-                return@withContext cachedPlans
-            }
-        }
-        val fallbackPlans = CatalogData.billPlans.filter {
-            it.category == category && it.providerCode.equals(providerCode, ignoreCase = true)
-        }
-        if ("plans" in missingBillEndpoints) {
-            return@withContext fallbackPlans
-        }
+    suspend fun fetchLiveBillProviders(
+        category: BillCategoryType
+    ): List<BillProvider> = withContext(Dispatchers.IO) {
+        val fallbackProviders = CatalogData.billProviders.filter { it.category == category }
+        val bearer = sessionBearerToken()
+        val uid = _currentUser.value?.uid
 
-        val resp = withTimeoutOrNull(3_000L) {
+        val resp = withTimeoutOrNull(4_500L) {
             runCatching {
-                providerApi.getLiveBillPlans(provider = providerCode.uppercase(), category = category.name)
+                providerApi.getLiveBillProviders(
+                    category = category.name,
+                    bearer = bearer,
+                    userIdHeader = uid
+                )
             }.getOrNull()
         }
-        if (resp != null && (resp.code() == 404 || resp.code() == 405)) {
-            missingBillEndpoints.add("plans")
-            return@withContext fallbackPlans
-        }
+
         val arr = if (resp != null && resp.isSuccessful) {
-            extractArrayFromJson(resp.body(), "plans", "data", "items")
+            extractArrayFromJson(resp.body(), "providers", "data", "items", "discos", "networks")
         } else null
+
         if (arr == null || arr.isEmpty()) {
-            return@withContext fallbackPlans
+            return@withContext billProvidersCache[category.name]?.ifEmpty { fallbackProviders } ?: fallbackProviders
         }
+
         val mapped = arr.mapNotNull { elem ->
             val o = runCatching { elem.jsonObject }.getOrNull() ?: return@mapNotNull null
-            val id = o.str("planCode", "providerPlanId", "id") ?: return@mapNotNull null
-            val name = o.str("planName", "name", "title") ?: return@mapNotNull null
-            val amount = o.dbl("amount", "price", "sellingPrice") ?: return@mapNotNull null
-            val dType = (o.str("dataType", "type", "networkType") ?: if (category == BillCategoryType.CABLE_TV) "BOUQUET" else "DIRECT").uppercase()
-            val validity = o.str("validity", "duration") ?: "30 Days"
-            BillPlan(
+            val activeFlag = o.bool("isActive") ?: o.bool("active") ?: o.bool("enabled")
+            val statusStr = o.str("status", "state")?.uppercase().orEmpty()
+            if (activeFlag == false || statusStr in listOf("INACTIVE", "DISABLED", "OFFLINE", "MAINTENANCE")) {
+                return@mapNotNull null
+            }
+            val code = (o.str("code", "providerCode", "provider", "id") ?: return@mapNotNull null).uppercase()
+            val name = o.str("name", "providerName", "title") ?: code
+            val id = (o.str("id", "providerId") ?: code).lowercase()
+            val meterTypes = if (category == BillCategoryType.ELECTRICITY) {
+                listOf("PREPAID", "POSTPAID")
+            } else emptyList()
+            BillProvider(
                 id = id,
-                providerCode = (o.str("providerCode", "provider") ?: providerCode).uppercase(),
-                planName = name,
-                dataType = dType,
-                validity = validity,
-                amount = amount,
-                category = category
+                code = code,
+                name = name,
+                category = category,
+                supportedMeterTypes = meterTypes
             )
-        }.distinctBy { it.id }
-        val result = mapped.ifEmpty { fallbackPlans }
+        }.distinctBy { it.code.uppercase() }
+
         if (mapped.isNotEmpty()) {
-            billPlansCache[cacheKey] = now to result
+            billProvidersCache[category.name] = mapped
+            mapped
+        } else {
+            billProvidersCache[category.name]?.ifEmpty { fallbackProviders } ?: fallbackProviders
         }
-        result
+    }
+
+    private fun parsePlanElement(
+        elem: JsonElement,
+        category: BillCategoryType,
+        defaultProviderCode: String
+    ): BillPlan? {
+        val o = runCatching { elem.jsonObject }.getOrNull() ?: return null
+        val activeFlag = o.bool("isActive") ?: o.bool("active") ?: o.bool("enabled")
+        val statusStr = o.str("status", "state")?.uppercase().orEmpty()
+        if (activeFlag == false || statusStr in listOf("INACTIVE", "DISABLED", "OFFLINE")) {
+            return null
+        }
+        val prov = (o.str("providerCode", "provider", "network", "disco", "examType") ?: defaultProviderCode).uppercase()
+        if (defaultProviderCode.isNotBlank() &&
+            !prov.equals(defaultProviderCode, ignoreCase = true) &&
+            !prov.contains(defaultProviderCode, ignoreCase = true)
+        ) {
+            return null
+        }
+        val id = o.str("planCode", "providerPlanId", "planId", "code", "id") ?: return null
+        val rawName = o.str("planName", "name", "title", "bouquetName") ?: return null
+        val amount = listOfNotNull(
+            o.dbl("sellingPrice"),
+            o.dbl("userPrice"),
+            o.dbl("price"),
+            o.dbl("amount"),
+            o.dbl("planPrice"),
+            o.dbl("tariff")
+        ).firstOrNull { it > 0.0 } ?: return null
+
+        val cleanName = if (category == BillCategoryType.EDUCATION) {
+            rawName
+                .replace(Regex("\\s*[-•|(]?\\s*\\d+\\s*days?\\s*\\)?", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("\\s{2,}"), " ")
+                .trim()
+        } else {
+            rawName.trim()
+        }
+        val dType = (o.str("dataType", "type", "networkType", "planType")
+            ?: when (category) {
+                BillCategoryType.CABLE_TV -> "BOUQUET"
+                BillCategoryType.ELECTRICITY -> "TOKEN"
+                else -> "DIRECT"
+            }).uppercase()
+        val validity = if (category == BillCategoryType.EDUCATION) {
+            ""
+        } else {
+            o.str("validity", "duration")?.trim().orEmpty().ifBlank {
+                if (category == BillCategoryType.ELECTRICITY) "Instant Token" else "30 Days"
+            }
+        }
+        return BillPlan(
+            id = id,
+            providerCode = defaultProviderCode.uppercase(),
+            planName = cleanName,
+            dataType = dType,
+            validity = validity,
+            amount = amount,
+            category = category
+        )
+    }
+
+    suspend fun fetchLiveBillPlans(
+        category: BillCategoryType,
+        providerCode: String,
+        forceRefresh: Boolean = true
+    ): List<BillPlan> = withContext(Dispatchers.IO) {
+        val cleanProvider = providerCode.uppercase()
+        val cacheKey = "${category.name}:$cleanProvider"
+        val now = System.currentTimeMillis()
+        if (!forceRefresh) {
+            billPlansCache[cacheKey]?.let { (cachedAt, cachedPlans) ->
+                if (now - cachedAt < 15_000L) {
+                    return@withContext cachedPlans
+                }
+            }
+        }
+
+        val fallbackPlans = CatalogData.billPlans.filter {
+            it.category == category && it.providerCode.equals(cleanProvider, ignoreCase = true)
+        }
+        val bearer = sessionBearerToken()
+        val uid = _currentUser.value?.uid
+
+        // 1. Primary live provider plans endpoint: GET /api/bills/plans
+        var arr: JsonArray? = null
+        val primaryResp = withTimeoutOrNull(5_000L) {
+            runCatching {
+                providerApi.getLiveBillPlans(
+                    provider = cleanProvider,
+                    category = category.name,
+                    bearer = bearer,
+                    userIdHeader = uid
+                )
+            }.getOrNull()
+        }
+        if (primaryResp != null && primaryResp.isSuccessful) {
+            arr = extractArrayFromJson(primaryResp.body(), "plans", "data", "items", "bouquets", "packages")
+        }
+
+        // 2. Category-specific live provider fallback endpoints
+        if (arr == null || arr.isEmpty()) {
+            val altResp = withTimeoutOrNull(5_000L) {
+                runCatching {
+                    when (category) {
+                        BillCategoryType.DATA -> providerApi.getDataPlans(
+                            network = cleanProvider,
+                            bearer = bearer,
+                            userIdHeader = uid
+                        )
+                        BillCategoryType.CABLE_TV -> providerApi.getCablePlans(
+                            provider = cleanProvider,
+                            bearer = bearer,
+                            userIdHeader = uid
+                        )
+                        else -> null
+                    }
+                }.getOrNull()
+            }
+            if (altResp != null && altResp.isSuccessful) {
+                arr = extractArrayFromJson(altResp.body(), "plans", "data", "items", "bouquets", "packages")
+            }
+        }
+
+        val mappedFromPlans = arr?.mapNotNull { elem ->
+            parsePlanElement(elem, category, cleanProvider)
+        }?.distinctBy { it.id }.orEmpty()
+
+        // 3. For Exam PINs & Services, also check /api/public/settings & /api/v1/services for live price updates
+        if (mappedFromPlans.isNotEmpty()) {
+            billPlansCache[cacheKey] = now to mappedFromPlans
+            return@withContext mappedFromPlans
+        }
+
+        if (category == BillCategoryType.EDUCATION || category == BillCategoryType.ELECTRICITY) {
+            val settingsResp = withTimeoutOrNull(4_500L) {
+                runCatching { providerApi.getPublicSettings() }.getOrNull()
+            }
+            val catalogArr = if (settingsResp != null && settingsResp.isSuccessful) {
+                extractArrayFromJson(settingsResp.body(), "servicesCatalog", "services", "billPlans", "plans")
+            } else null
+
+            val liveMappedFromCatalog = if (!catalogArr.isNullOrEmpty() && category == BillCategoryType.EDUCATION) {
+                fallbackPlans.map { basePlan ->
+                    val match = catalogArr.firstOrNull { elem ->
+                        val o = runCatching { elem.jsonObject }.getOrNull() ?: return@firstOrNull false
+                        val id = o.str("id", "code", "serviceId").orEmpty()
+                        val name = o.str("name", "title", "serviceName").orEmpty()
+                        id.contains(cleanProvider, ignoreCase = true) ||
+                            name.contains(cleanProvider, ignoreCase = true)
+                    }?.let { runCatching { it.jsonObject }.getOrNull() }
+                    val updatedPrice = match?.let { o ->
+                        listOfNotNull(
+                            o.dbl("sellingPrice"),
+                            o.dbl("price"),
+                            o.dbl("amount"),
+                            o.dbl("userPrice")
+                        ).firstOrNull { it > 0.0 }
+                    }
+                    if (updatedPrice != null) basePlan.copy(amount = updatedPrice, validity = "") else basePlan.copy(validity = "")
+                }
+            } else {
+                emptyList()
+            }
+
+            if (liveMappedFromCatalog.isNotEmpty()) {
+                billPlansCache[cacheKey] = now to liveMappedFromCatalog
+                return@withContext liveMappedFromCatalog
+            }
+        }
+
+        billPlansCache[cacheKey]?.second?.ifEmpty { fallbackPlans } ?: fallbackPlans
     }
 
     suspend fun validateCustomer(
         category: BillCategoryType,
         provider: BillProvider,
         customerId: String
-    ): CustomerValidationInfo = withContext(Dispatchers.IO) {
+    ): CustomerValidationInfo {
+        activeServiceTxCount.incrementAndGet()
+        return try {
+            withContext(Dispatchers.IO) {
         val clean = customerId.trim()
         val idCheck = Formatters.validateBillCustomerId(category, clean)
         if (!idCheck.valid) {
@@ -2114,6 +2311,10 @@ class SmartLinkRepository(context: Context) {
             customerAddress = "Plot ${10 + (idx * 4)}, Abuja / Lagos Service Zone (${provider.code})",
             accountStatus = "ACTIVE"
         )
+            }
+        } finally {
+            activeServiceTxCount.decrementAndGet()
+        }
     }
 
     private suspend fun sendBillPaymentRequest(
@@ -2290,7 +2491,10 @@ class SmartLinkRepository(context: Context) {
         amount: Double,
         meterType: String?,
         pinInput: String?
-    ): Result<WalletTransaction> = withContext(Dispatchers.IO) {
+    ): Result<WalletTransaction> {
+        activeServiceTxCount.incrementAndGet()
+        return try {
+            withContext(Dispatchers.IO) {
         val user = _currentUser.value ?: return@withContext Result.failure(IllegalStateException("Please sign in first."))
         if (user.pinRequiredForTransactions && user.hasTransactionPin) {
             val pinCheck = Formatters.validatePin(pinInput.orEmpty())
@@ -2314,7 +2518,7 @@ class SmartLinkRepository(context: Context) {
             return@withContext Result.failure(IllegalArgumentException(idCheck.error))
         }
 
-        val charge = if (category == BillCategoryType.ELECTRICITY || category == BillCategoryType.CABLE_TV) 100.0 else 0.0
+        val charge = if (category == BillCategoryType.CABLE_TV) 100.0 else 0.0
         val total = amount + charge
         val txType = when (category) {
             BillCategoryType.DATA -> TransactionType.VTU_DATA
@@ -2476,6 +2680,10 @@ class SmartLinkRepository(context: Context) {
         db.insertTransaction(tx)
         loadUserSession(updatedUser)
         Result.success(tx)
+            }
+        } finally {
+            activeServiceTxCount.decrementAndGet()
+        }
     }
 
     private enum class ProviderOutcomeKind {
@@ -2955,7 +3163,10 @@ class SmartLinkRepository(context: Context) {
         extraGender: String = "Male",
         extraDob: String = "15-04-1994",
         extraBank: String = ""
-    ): Result<VerificationRecord> = withContext(Dispatchers.IO) {
+    ): Result<VerificationRecord> {
+        activeServiceTxCount.incrementAndGet()
+        return try {
+            withContext(Dispatchers.IO) {
         val user = _currentUser.value ?: return@withContext Result.failure(IllegalStateException("Please sign in first."))
         if (serviceType == VerificationType.NIN_PHONE || serviceType == VerificationType.NIN_DEMOGRAPHY) {
             return@withContext Result.failure(IllegalStateException("${serviceType.title} is coming soon."))
@@ -3217,6 +3428,10 @@ class SmartLinkRepository(context: Context) {
         )
         loadUserSession(updatedUser)
         Result.success(record)
+            }
+        } finally {
+            activeServiceTxCount.decrementAndGet()
+        }
     }
 
     private fun recordVerificationTransaction(
@@ -3584,7 +3799,10 @@ class SmartLinkRepository(context: Context) {
     suspend fun submitManualService(
         service: ServiceItem,
         fieldValues: Map<String, String>
-    ): Result<CacFilingApplication> = withContext(Dispatchers.IO) {
+    ): Result<CacFilingApplication> {
+        activeServiceTxCount.incrementAndGet()
+        return try {
+            withContext(Dispatchers.IO) {
         val user = _currentUser.value ?: return@withContext Result.failure(IllegalStateException("Please sign in first."))
         val fee = service.price ?: 0.0
         val missing = service.fields.firstOrNull { it.required && fieldValues[it.name].isNullOrBlank() }
@@ -3616,38 +3834,157 @@ class SmartLinkRepository(context: Context) {
             }
         }
 
+        refreshSupabaseSessionIfPossible(force = false)
         val bearer = sessionBearerToken()
         var filingId = "FIL-${(100000..999999).random()}"
-        if (isLiveSessionActive() && bearer != null) {
-            val req = ManualServiceApiRequest(
-                userId = user.uid,
-                serviceId = service.id,
-                serviceName = service.name,
-                fee = fee,
-                formData = fieldValues,
-                fields = fieldValues
-            )
-            var resp: Response<JsonObject>? = null
-            if ("manual_primary" !in missingBillEndpoints) {
-                val primaryResp = runCatching {
-                    backendApi.submitManualServicePrimary(bearer, req, user.uid)
-                }.getOrNull()
-                if (primaryResp != null && (primaryResp.code() == 404 || primaryResp.code() == 405)) {
-                    missingBillEndpoints.add("manual_primary")
-                } else {
-                    resp = primaryResp
+
+        val cleanFields = fieldValues.entries
+            .associate { (k, v) -> k to v.trim() }
+            .filterValues { it.isNotBlank() }
+
+        val applicantName = cleanFields["proprietorName"]
+            ?: cleanFields["directorName"]
+            ?: cleanFields["fullName"]
+            ?: cleanFields["orgName"]
+            ?: user.fullName
+        val applicantPhone = cleanFields["proprietorPhone"]
+            ?: cleanFields["directorPhone"]
+            ?: cleanFields["contactPhone"]
+            ?: cleanFields["phone"]
+            ?: user.phoneNumber
+        val contactEmail = cleanFields["contactEmail"]
+            ?: cleanFields["email"]
+            ?: user.email
+        val proposed1 = cleanFields["proposedName1"]
+            ?: cleanFields["orgName"]
+            ?: cleanFields["currentName"]
+            ?: service.name
+        val proposed2 = cleanFields["proposedName2"]
+            ?: cleanFields["projectType"]
+            ?: cleanFields["newValue"]
+            ?: ""
+        val nature = cleanFields["natureOfBusiness"]
+            ?: cleanFields["scope"]
+            ?: cleanFields["fieldToModify"]
+            ?: service.category.label
+
+        val emailSubject = "SmartLink NG ${service.name} Request — $proposed1"
+        val emailMessage = buildString {
+            appendLine("New ${service.name} request submitted from SmartLink NG Android App.")
+            appendLine("Applicant: $applicantName")
+            appendLine("Reply-To Email: $contactEmail")
+            appendLine("Account Email: ${user.email}")
+            if (applicantPhone.isNotBlank()) appendLine("Phone / WhatsApp: $applicantPhone")
+            appendLine("User ID: ${user.uid}")
+            appendLine()
+            appendLine("Request Details:")
+            service.fields.forEach { field ->
+                val value = cleanFields[field.name]
+                if (!value.isNullOrBlank()) {
+                    appendLine("- ${field.label}: $value")
                 }
             }
+        }
+
+        val req = ManualServiceApiRequest(
+            userId = user.uid,
+            serviceId = service.id,
+            serviceName = service.name,
+            fee = fee,
+            userEmail = user.email,
+            email = contactEmail,
+            userName = user.fullName,
+            fullName = applicantName,
+            applicantName = applicantName,
+            applicantPhone = applicantPhone,
+            phone = applicantPhone,
+            serviceCategory = service.category.label,
+            applicationType = service.name,
+            proposedName1 = proposed1,
+            proposedName2 = proposed2.takeIf { it.isNotBlank() },
+            natureOfBusiness = nature,
+            solutionFormat = cleanFields["solutionFormat"],
+            targetCategory = cleanFields["targetCategory"],
+            orgName = cleanFields["orgName"],
+            projectType = cleanFields["projectType"],
+            scope = cleanFields["scope"],
+            contactPhone = applicantPhone,
+            contactEmail = contactEmail,
+            adminEmail = "support@smartlinkng.com.ng",
+            notifyEmail = "support@smartlinkng.com.ng",
+            to = "support@smartlinkng.com.ng",
+            replyTo = contactEmail,
+            sendEmail = true,
+            notifyAdmin = true,
+            emailAdmin = true,
+            subject = emailSubject,
+            message = emailMessage,
+            formData = cleanFields,
+            fields = cleanFields
+        )
+
+        val liveActive = isLiveSessionActive()
+        if (liveActive || bearer != null) {
+            if (liveActive && bearer == null) {
+                return@withContext Result.failure(
+                    IllegalStateException("Your SmartLink NG session has expired. Please sign out and sign in again to submit.")
+                )
+            }
+
+            val candidates = mutableListOf<Pair<String, suspend () -> Response<JsonObject>>>()
+            if (service.id.startsWith("ict_")) {
+                candidates.add("manual_ict" to { backendApi.submitIctBuildRequest(bearer, req, user.uid) })
+            }
+            candidates.addAll(
+                listOf(
+                    "manual_primary" to { backendApi.submitManualServicePrimary(bearer, req, user.uid) },
+                    "manual_base" to { backendApi.submitManualService(bearer, req, user.uid) },
+                    "manual_services_alt" to { backendApi.submitManualServicesAlt(bearer, req, user.uid) },
+                    "manual_services_base" to { backendApi.submitManualServicesBase(bearer, req, user.uid) },
+                    "manual_v1" to { backendApi.submitManualV1(bearer, req, user.uid) }
+                )
+            )
+
+            suspend fun tryDispatchOnce(): Response<JsonObject>? {
+                for ((key, call) in candidates) {
+                    if (key in missingBillEndpoints) continue
+                    val attempt = runCatching { call() }.getOrNull()
+                    if (attempt != null && (attempt.code() == 404 || attempt.code() == 405)) {
+                        missingBillEndpoints.add(key)
+                        continue
+                    }
+                    if (attempt != null) {
+                        return attempt
+                    }
+                }
+                return null
+            }
+
+            var resp = tryDispatchOnce()
             if (resp == null) {
-                resp = runCatching {
-                    backendApi.submitManualService(bearer, req, user.uid)
-                }.getOrNull()
+                kotlinx.coroutines.delay(1_200L)
+                resp = tryDispatchOnce()
             }
-            if (resp != null && !resp.isSuccessful) {
-                return@withContext Result.failure(IllegalStateException(parseJsonResponseError(resp, "Manual filing submission failed (${resp.code()}).")))
+
+            if (resp == null) {
+                if (liveActive) {
+                    return@withContext Result.failure(
+                        IllegalStateException(
+                            "Could not deliver your ${service.name} request to the server. Please check your connection, try again, or tap Send Copy via Email App."
+                        )
+                    )
+                }
+            } else if (!resp.isSuccessful) {
+                return@withContext Result.failure(
+                    IllegalStateException(parseJsonResponseError(resp, "Request submission failed (${resp.code()})."))
+                )
+            } else {
+                resp.body()?.obj("data")?.str("id", "reference")?.let { filingId = it }
+                    ?: resp.body()?.str("id", "reference")?.let { filingId = it }
             }
-            resp?.body()?.obj("data")?.str("id", "reference")?.let { filingId = it }
-        } else if (fee > 0.0 && user.walletBalance < fee) {
+        }
+
+        if (fee > 0.0 && user.walletBalance < fee) {
             return@withContext Result.failure(
                 IllegalStateException(
                     "Insufficient wallet balance. Fee is ${Formatters.formatNaira(fee)}, available ${Formatters.formatNaira(user.walletBalance)}."
@@ -3660,7 +3997,7 @@ class SmartLinkRepository(context: Context) {
         val updatedUser = if (fee > 0.0) user.copy(walletBalance = after) else user
         if (fee > 0.0) {
             db.updateUser(updatedUser)
-            if (isLiveSessionActive()) {
+            if (liveActive) {
                 triggerBackgroundBalanceRefresh(user.uid, bearer)
             }
         }
@@ -3670,11 +4007,11 @@ class SmartLinkRepository(context: Context) {
             userId = user.uid,
             serviceId = service.id,
             serviceName = service.name,
-            proposedName1 = fieldValues["proposedName1"] ?: fieldValues["orgName"] ?: fieldValues["currentName"] ?: service.name,
-            proposedName2 = fieldValues["proposedName2"] ?: fieldValues["projectType"] ?: fieldValues["newValue"] ?: "",
-            natureOfBusiness = fieldValues["natureOfBusiness"] ?: fieldValues["scope"] ?: fieldValues["fieldToModify"] ?: service.category.label,
-            applicantName = fieldValues["proprietorName"] ?: fieldValues["directorName"] ?: fieldValues["fullName"] ?: user.fullName,
-            applicantPhone = fieldValues["proprietorPhone"] ?: fieldValues["directorPhone"] ?: fieldValues["contactPhone"] ?: fieldValues["phone"] ?: user.phoneNumber,
+            proposedName1 = proposed1,
+            proposedName2 = proposed2,
+            natureOfBusiness = nature,
+            applicantName = applicantName,
+            applicantPhone = applicantPhone,
             fee = fee,
             status = "PENDING",
             comments = "Submitted successfully. Expected processing: ${service.processingTime}."
@@ -3702,13 +4039,17 @@ class SmartLinkRepository(context: Context) {
                     balanceAfter = after,
                     status = TransactionStatus.SUCCESS,
                     recipientDetails = app.applicantName,
-                    portal = if (isLiveSessionActive()) "LIVE_MANUAL_DESK" else "MANUAL_DESK"
+                    portal = if (liveActive) "LIVE_MANUAL_DESK" else "MANUAL_DESK"
                 )
             )
         }
 
         loadUserSession(updatedUser)
         Result.success(app)
+            }
+        } finally {
+            activeServiceTxCount.decrementAndGet()
+        }
     }
 
     suspend fun requestSecurityOtp(purpose: String = "SECURITY_UPDATE"): Result<String> = withContext(Dispatchers.IO) {

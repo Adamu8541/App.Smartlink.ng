@@ -64,6 +64,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -107,12 +109,14 @@ import androidx.compose.ui.window.DialogWindowProvider
 import com.example.model.ServiceCategory
 import com.example.model.ServiceItem
 import com.example.model.TransactionStatus
+import com.example.model.TransactionType
 import com.example.model.VerificationRecord
 import com.example.model.WalletTransaction
 import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.BlueAccent
 import com.example.ui.theme.CrimsonError
 import com.example.ui.theme.EmeraldSuccess
+import com.example.ui.theme.GoldAccent
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.NavyDeep
 import com.example.ui.theme.NavyPrimary
@@ -140,6 +144,55 @@ fun openWhatsAppDesk(context: Context, topic: String) {
 }
 
 @Composable
+fun SmartLinkFilterChip(
+    selected: Boolean,
+    onClick: () -> Unit,
+    label: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    leadingIcon: (@Composable () -> Unit)? = null
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = label,
+        leadingIcon = leadingIcon,
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = NavyPrimary,
+            selectedLabelColor = Color.White,
+            selectedLeadingIconColor = GoldAccent,
+            containerColor = MaterialTheme.colorScheme.surface,
+            labelColor = MaterialTheme.colorScheme.onSurface,
+            iconColor = MaterialTheme.colorScheme.onSurfaceVariant
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            borderColor = MaterialTheme.colorScheme.outline,
+            selectedBorderColor = GoldAccent,
+            borderWidth = 1.dp,
+            selectedBorderWidth = 1.5.dp
+        ),
+        modifier = modifier
+    )
+}
+
+fun recipientLabelForTransaction(type: TransactionType): String = when (type) {
+    TransactionType.VTU_DATA -> "Phone Number"
+    TransactionType.UTILITY_ELECTRICITY -> "Meter Number"
+    TransactionType.CABLE_TV -> "Smartcard / IUC Number"
+    TransactionType.EDUCATION_PIN -> "Candidate Phone / Profile Code"
+    TransactionType.NIN_VERIFICATION -> "NIN Number"
+    TransactionType.BVN_VERIFICATION -> "BVN Number"
+    TransactionType.CAC_VERIFICATION, TransactionType.CAC_REGISTRATION -> "Business / RC Number"
+    TransactionType.TIN_VERIFICATION -> "TIN / Business Ref"
+    TransactionType.BANK_VERIFICATION -> "Account Number"
+    TransactionType.BETTING_TOPUP -> "Betting User ID"
+    TransactionType.INTERNET_SUB -> "Account / Phone Number"
+    TransactionType.GOVERNMENT_SERVICE, TransactionType.ICT_CONSULTATION -> "Applicant / Reference"
+    TransactionType.WALLET_FUNDING -> "Funding Channel"
+}
+
+@Composable
 fun WalletBalancePill(
     balance: Double,
     hideBalance: Boolean = false,
@@ -149,6 +202,7 @@ fun WalletBalancePill(
     Surface(
         onClick = onClick,
         color = NavyPrimary,
+        border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.75f)),
         shape = RoundedCornerShape(50),
         modifier = modifier.testTag("header_wallet_balance_pill")
     ) {
@@ -160,7 +214,7 @@ fun WalletBalancePill(
             Icon(
                 imageVector = Icons.Default.AccountBalanceWallet,
                 contentDescription = "Wallet Balance",
-                tint = EmeraldSuccess,
+                tint = GoldAccent,
                 modifier = Modifier.size(16.dp)
             )
             Text(
@@ -362,10 +416,8 @@ fun ServiceCatalogCard(
                 val isNinOrBvnSlipService = service.id in setOf(
                     "id_nin_ver",
                     "id_slip_gen",
-                    "id_nin_val",
                     "id_bvn_ver",
-                    "id_premium_slip",
-                    "id_bvn_retrieval"
+                    "id_premium_slip"
                 )
                 val priceText = when {
                     isComingSoon -> service.priceLabel ?: "Coming Soon"
@@ -516,10 +568,10 @@ fun TransactionReceiptDialog(
                     }
                 }
 
-                ReceiptDetailRow("Reference", transaction.reference, mono = true)
+                ReceiptDetailRow("Transaction ID", transaction.reference, mono = true)
                 ReceiptDetailRow("Description", transaction.description)
                 if (transaction.recipientDetails.isNotBlank()) {
-                    ReceiptDetailRow("Recipient / ID", transaction.recipientDetails)
+                    ReceiptDetailRow(recipientLabelForTransaction(transaction.type), transaction.recipientDetails)
                 }
                 ReceiptDetailRow("Service Amount", Formatters.formatNaira(transaction.amount, true))
                 if (transaction.fee > 0.0) {
@@ -603,8 +655,8 @@ fun TransactionReceiptDialog(
                 ) {
                     OutlinedButton(
                         onClick = {
-                            copyToClipboard(context, "Reference", transaction.reference)
-                            onCopied("Reference ${transaction.reference} copied.")
+                            copyToClipboard(context, "Transaction ID", transaction.reference)
+                            onCopied("Transaction ID copied.")
                         },
                         modifier = Modifier
                             .weight(1f)
@@ -613,7 +665,7 @@ fun TransactionReceiptDialog(
                     ) {
                         Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Copy Ref")
+                        Text("Copy ID")
                     }
                     OutlinedButton(
                         onClick = {
@@ -621,7 +673,7 @@ fun TransactionReceiptDialog(
                                 appendLine("SmartLink NG Official Receipt")
                                 appendLine("Service: ${transaction.serviceName}")
                                 appendLine("Amount: ${Formatters.formatNaira(transaction.amount + transaction.fee, true)}")
-                                appendLine("Ref: ${transaction.reference}")
+                                appendLine("Transaction ID: ${transaction.reference}")
                                 if (transaction.tokenOrPin.isNotBlank()) appendLine("Token/PIN: ${transaction.tokenOrPin}")
                                 appendLine("Date: ${Formatters.formatDateTime(transaction.createdAt)}")
                             }
@@ -681,7 +733,6 @@ fun VerificationSlipDialog(
         record.serviceType == com.example.model.VerificationType.BVN_PHONE
     val isCardSlip = record.slipFormat.contains("CARD", ignoreCase = true) || record.slipFormat.contains("WHITE", ignoreCase = true)
     val headerBg = when {
-        !isBvn && isCardSlip -> NimcGreen
         isCardSlip -> NavyPrimary
         else -> NavyDeep
     }
@@ -936,7 +987,7 @@ fun VerificationSlipDialog(
                                 QrCodeCard(
                                     payload = qrPayload,
                                     size = 118.dp,
-                                    caption = "Ref: ${record.reference}"
+                                    caption = "Tracking: ${record.trackingId}"
                                 )
                             }
                         }
@@ -1169,7 +1220,7 @@ fun DownloadedSlipActionModal(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "${state.record.slipFormat} has been overlaid and downloaded to your device.",
+                            text = "${state.record.slipFormat} has been saved to your device.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1225,7 +1276,7 @@ fun DownloadedSlipActionModal(
                                 }
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = NimcGreen),
+                        colors = ButtonDefaults.buttonColors(containerColor = NavyPrimary),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)

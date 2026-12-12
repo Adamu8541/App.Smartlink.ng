@@ -29,8 +29,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -63,6 +65,8 @@ import com.example.ui.SmartLinkViewModel
 import com.example.ui.components.DownloadedSlipActionModal
 import com.example.ui.components.FullScreenProcessingOverlay
 import com.example.ui.components.TransactionReceiptDialog
+import com.example.ui.theme.GoldAccent
+import com.example.ui.theme.NavyPrimary
 import com.example.ui.components.VerificationSlipDialog
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BillPaymentScreen
@@ -217,6 +221,13 @@ fun AppNavigation(viewModel: SmartLinkViewModel) {
                                 onClick = { navigateTopLevel(item.route) },
                                 icon = { Icon(item.icon, contentDescription = item.label) },
                                 label = { Text(item.label) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = GoldAccent,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = NavyPrimary,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                ),
                                 modifier = Modifier.testTag(item.testTag)
                             )
                         }
@@ -239,6 +250,13 @@ fun AppNavigation(viewModel: SmartLinkViewModel) {
                                 onClick = { navigateTopLevel(item.route) },
                                 icon = { Icon(item.icon, contentDescription = item.label) },
                                 label = { Text(item.label) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = GoldAccent,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = NavyPrimary,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                ),
                                 modifier = Modifier.testTag("${item.testTag}_rail")
                             )
                         }

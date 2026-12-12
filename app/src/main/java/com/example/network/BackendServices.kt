@@ -244,19 +244,33 @@ interface SmartLinkBackendApi {
     suspend fun getProvidersStatus(): Response<JsonObject>
 
     @GET("api/bills/providers")
-    suspend fun getLiveBillProviders(@Query("category") category: String): Response<JsonObject>
+    suspend fun getLiveBillProviders(
+        @Query("category") category: String,
+        @Header("Authorization") bearer: String? = null,
+        @Header("x-user-id") userIdHeader: String? = null
+    ): Response<JsonObject>
 
     @GET("api/bills/plans")
     suspend fun getLiveBillPlans(
         @Query("provider") provider: String,
-        @Query("category") category: String
+        @Query("category") category: String,
+        @Header("Authorization") bearer: String? = null,
+        @Header("x-user-id") userIdHeader: String? = null
     ): Response<JsonObject>
 
     @GET("api/v1/vtu/data/plans")
-    suspend fun getDataPlans(@Query("network") network: String = "ALL"): Response<JsonObject>
+    suspend fun getDataPlans(
+        @Query("network") network: String = "ALL",
+        @Header("Authorization") bearer: String? = null,
+        @Header("x-user-id") userIdHeader: String? = null
+    ): Response<JsonObject>
 
     @GET("api/v1/bills/cable/plans")
-    suspend fun getCablePlans(@Query("provider") provider: String = "ALL"): Response<JsonObject>
+    suspend fun getCablePlans(
+        @Query("provider") provider: String = "ALL",
+        @Header("Authorization") bearer: String? = null,
+        @Header("x-user-id") userIdHeader: String? = null
+    ): Response<JsonObject>
 
     // Express / Turso auth & OTP password recovery endpoints
     @POST("api/auth/login")
@@ -652,7 +666,35 @@ interface SmartLinkBackendApi {
 
     @POST("api/manual-services")
     suspend fun submitManualService(
-        @Header("Authorization") bearer: String,
+        @Header("Authorization") bearer: String?,
+        @Body body: ManualServiceApiRequest,
+        @Header("x-user-id") userIdHeader: String? = null
+    ): Response<JsonObject>
+
+    @POST("api/services/manual/submit")
+    suspend fun submitManualServicesAlt(
+        @Header("Authorization") bearer: String?,
+        @Body body: ManualServiceApiRequest,
+        @Header("x-user-id") userIdHeader: String? = null
+    ): Response<JsonObject>
+
+    @POST("api/services/manual")
+    suspend fun submitManualServicesBase(
+        @Header("Authorization") bearer: String?,
+        @Body body: ManualServiceApiRequest,
+        @Header("x-user-id") userIdHeader: String? = null
+    ): Response<JsonObject>
+
+    @POST("api/v1/manual-services/submit")
+    suspend fun submitManualV1(
+        @Header("Authorization") bearer: String?,
+        @Body body: ManualServiceApiRequest,
+        @Header("x-user-id") userIdHeader: String? = null
+    ): Response<JsonObject>
+
+    @POST("api/ict/request")
+    suspend fun submitIctBuildRequest(
+        @Header("Authorization") bearer: String?,
         @Body body: ManualServiceApiRequest,
         @Header("x-user-id") userIdHeader: String? = null
     ): Response<JsonObject>

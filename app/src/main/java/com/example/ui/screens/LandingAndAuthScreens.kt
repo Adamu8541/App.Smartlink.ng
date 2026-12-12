@@ -98,6 +98,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import com.example.util.BiometricAuthHelper
 import com.example.util.BiometricCapability
 import androidx.compose.ui.unit.dp
@@ -106,6 +107,7 @@ import com.example.ui.SmartLinkViewModel
 import com.example.ui.components.openWhatsAppDesk
 import com.example.ui.theme.BlueAccent
 import com.example.ui.theme.EmeraldSuccess
+import com.example.ui.theme.GoldAccent
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.NavyDeep
 import com.example.ui.theme.NavyPrimary
@@ -130,7 +132,7 @@ fun LandingScreen(
             HeroSlide(
                 drawableRes = R.drawable.img_hero_portal,
                 tag = "Identity & Slips",
-                caption = "Instant NIN, BVN & CR80 Plastic ID Cards",
+                caption = "Instant NIN, BVN & Premium ID Cards",
                 contentDescription = "SmartLink NG NIN, BVN, Data, Airtime, Electricity, Exam PINs and CAC services"
             ),
             HeroSlide(
@@ -160,19 +162,26 @@ fun LandingScreen(
         }
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
         contentAlignment = Alignment.TopCenter
     ) {
+        val isShortViewport = maxHeight < 500.dp
+        val isCompactWidth = maxWidth <= 460.dp
+
+        val outerModifier = Modifier
+            .widthIn(max = 680.dp)
+            .fillMaxSize()
+            .let { base ->
+                if (isShortViewport) base.verticalScroll(rememberScrollState()) else base
+            }
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+
         Column(
-            modifier = Modifier
-                .widthIn(max = 680.dp)
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+            modifier = outerModifier,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Header
             Row(
@@ -192,201 +201,192 @@ fun LandingScreen(
                         .height(48.dp)
                         .testTag("landing_top_signin_button")
                 ) {
-                    Text("Sign In")
+                    Text("Sign In", maxLines = 1, softWrap = false)
                 }
             }
 
-            // Hero Card
+            // Single-Screen Adaptive Hero Card
+            val cardModifier = if (isShortViewport) {
+                Modifier.fillMaxWidth()
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            }
+
             Card(
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = NavyPrimary),
-                modifier = Modifier.fillMaxWidth()
+                modifier = cardModifier
             ) {
-                Column {
-                    BoxWithConstraints(
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        val isCompactWidth = maxWidth <= 460.dp
-                        val bannerHeight = if (isCompactWidth) {
-                            (maxWidth * 1.26f).coerceIn(320.dp, 460.dp)
-                        } else {
-                            460.dp
-                        }
-                        Box(
+                Column(
+                    modifier = if (isShortViewport) Modifier.fillMaxWidth() else Modifier.fillMaxSize()
+                ) {
+                    val pagerBoxModifier = if (isShortViewport) {
+                        Modifier
+                            .fillMaxWidth()
+                            .height(210.dp)
+                            .background(NavyDeep)
+                    } else {
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .background(NavyDeep)
+                    }
+
+                    Box(modifier = pagerBoxModifier) {
+                        HorizontalPager(
+                            state = pagerState,
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .height(bannerHeight)
-                                .background(NavyDeep)
-                        ) {
-                            HorizontalPager(
-                                state = pagerState,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .testTag("landing_hero_pager")
-                            ) { page ->
-                                val slide = heroSlides[page]
-                                Box(modifier = Modifier.fillMaxSize()) {
-                                    Image(
-                                        painter = painterResource(id = slide.drawableRes),
-                                        contentDescription = slide.contentDescription,
-                                        contentScale = if (isCompactWidth) ContentScale.Crop else ContentScale.Fit,
-                                        alignment = Alignment.TopCenter,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .background(
-                                                Brush.verticalGradient(
-                                                    0.66f to Color.Transparent,
-                                                    1.0f to NavyDeep.copy(alpha = 0.86f)
-                                                )
+                                .fillMaxSize()
+                                .testTag("landing_hero_pager")
+                        ) { page ->
+                            val slide = heroSlides[page]
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                Image(
+                                    painter = painterResource(id = slide.drawableRes),
+                                    contentDescription = slide.contentDescription,
+                                    contentScale = if (isCompactWidth) ContentScale.Crop else ContentScale.Fit,
+                                    alignment = Alignment.Center,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                0.62f to Color.Transparent,
+                                                1.0f to NavyDeep.copy(alpha = 0.88f)
                                             )
-                                    )
-                                    Column(
-                                        modifier = Modifier
-                                            .align(Alignment.BottomStart)
-                                            .padding(start = 16.dp, end = 16.dp, bottom = 32.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        )
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(start = 16.dp, end = 16.dp, bottom = 30.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Surface(
+                                        color = NavyPrimary,
+                                        border = BorderStroke(1.dp, GoldAccent),
+                                        shape = RoundedCornerShape(50)
                                     ) {
-                                        Surface(
-                                            color = EmeraldSuccess,
-                                            shape = RoundedCornerShape(50)
-                                        ) {
-                                            Text(
-                                                text = slide.tag,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = Color.White,
-                                                fontWeight = FontWeight.SemiBold,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
-                                            )
-                                        }
                                         Text(
-                                            text = slide.caption,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = Color.White,
-                                            fontWeight = FontWeight.Bold
+                                            text = slide.tag,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = GoldAccent,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
                                         )
                                     }
+                                    Text(
+                                        text = slide.caption,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
+                        }
 
-                            Row(
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(bottom = 10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                heroSlides.forEachIndexed { index, _ ->
-                                    val isSelected = pagerState.currentPage == index
-                                    val dotWidth by animateDpAsState(
-                                        targetValue = if (isSelected) 22.dp else 8.dp,
-                                        label = "hero_dot_width"
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .height(8.dp)
-                                            .width(dotWidth)
-                                            .clip(CircleShape)
-                                            .background(
-                                                if (isSelected) EmeraldSuccess else Color.White.copy(alpha = 0.55f)
-                                            )
-                                            .clickable {
-                                                pagerScope.launch {
-                                                    pagerState.animateScrollToPage(index)
-                                                }
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            heroSlides.forEachIndexed { index, _ ->
+                                val isSelected = pagerState.currentPage == index
+                                val dotWidth by animateDpAsState(
+                                    targetValue = if (isSelected) 22.dp else 8.dp,
+                                    label = "hero_dot_width"
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .height(8.dp)
+                                        .width(dotWidth)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (isSelected) GoldAccent else Color.White.copy(alpha = 0.55f)
+                                        )
+                                        .clickable {
+                                            pagerScope.launch {
+                                                pagerState.animateScrollToPage(index)
                                             }
-                                            .testTag("landing_slide_indicator_$index")
-                                    )
-                                }
+                                        }
+                                        .testTag("landing_slide_indicator_$index")
+                                )
                             }
                         }
                     }
 
                     Column(
-                        modifier = Modifier.padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
                             text = "Nigeria's All-in-One Identity, Corporate & Utility Portal",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = Color.White
+                            style = if (isCompactWidth) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Verify NIN & BVN profiles, generate CR80 plastic slips, incorporate CAC businesses, purchase VTU data, power tokens, and exam PINs from one unified Naira wallet.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.86f)
+                            text = "Verify NIN & BVN profiles, generate Premium slips, incorporate CAC businesses, buy VTU data, power tokens, and exam PINs from one Naira wallet.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.86f),
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
                         )
+                        Spacer(Modifier.height(2.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Button(
+                            OutlinedButton(
                                 onClick = onRegisterClick,
-                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.6f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
                                     .testTag("landing_get_started_button")
                             ) {
-                                Text("Create Account", fontWeight = FontWeight.Bold, color = Color.White)
+                                Text(
+                                    text = "Create Account",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                             OutlinedButton(
                                 onClick = onSignInClick,
                                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.6f)),
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
                                     .testTag("landing_signin_button")
                             ) {
-                                Text("Login")
+                                Text(
+                                    text = "Login",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
                 }
             }
-
-            // Metrics Strip
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                MetricTile("99.9%", "API Uptime", Modifier.weight(1f))
-                MetricTile("< 2s", "Instant Lookup", Modifier.weight(1f))
-                MetricTile("NDPA", "2023 Compliant", Modifier.weight(1f))
-            }
-
-            Spacer(Modifier.height(20.dp))
-        }
-    }
-}
-
-@Composable
-private fun MetricTile(value: String, label: String, modifier: Modifier = Modifier) {
-    Card(
-        modifier = modifier,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 14.dp, horizontal = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 }
@@ -848,54 +848,89 @@ fun AuthScreen(
                                 }
                             },
                             enabled = !isBusy,
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
+                            color = Color.Transparent,
+                            shape = RoundedCornerShape(18.dp),
+                            border = BorderStroke(1.5.dp, GoldAccent.copy(alpha = 0.85f)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("auth_biometric_signin_button")
                         ) {
-                            Row(
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(NavyDeep, NavyPrimary, BlueAccent.copy(alpha = 0.85f))
+                                        )
+                                    )
+                                    .padding(horizontal = 16.dp, vertical = 14.dp)
                             ) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.primary,
-                                    shape = CircleShape,
-                                    modifier = Modifier.size(56.dp)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Default.Fingerprint,
-                                            contentDescription = "Sign in with Fingerprint",
-                                            tint = MaterialTheme.colorScheme.onPrimary,
-                                            modifier = Modifier.size(34.dp)
+                                    Box(
+                                        modifier = Modifier.size(60.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Surface(
+                                            color = GoldAccent.copy(alpha = 0.16f),
+                                            shape = CircleShape,
+                                            border = BorderStroke(1.5.dp, GoldAccent),
+                                            modifier = Modifier.size(58.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Fingerprint,
+                                                    contentDescription = "Sign in with Fingerprint",
+                                                    tint = GoldAccent,
+                                                    modifier = Modifier.size(34.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Surface(
+                                            color = GoldAccent.copy(alpha = 0.2f),
+                                            shape = RoundedCornerShape(50)
+                                        ) {
+                                            Text(
+                                                text = "ONE-TOUCH BIOMETRIC",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = GoldAccent,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = "Sign in with Fingerprint",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
+                                        )
+                                        Text(
+                                            text = if (biometricEnabled && !biometricSavedEmail.isNullOrBlank()) {
+                                                "Touch sensor • Ready for $biometricSavedEmail"
+                                            } else if (biometricCapability == BiometricCapability.NONE_ENROLLED) {
+                                                "Sign in with password to enroll fingerprint"
+                                            } else {
+                                                "Tap after signing in to register your fingerprint"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color.White.copy(alpha = 0.82f),
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                }
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = "Sign in with Fingerprint",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = if (biometricEnabled && !biometricSavedEmail.isNullOrBlank()) {
-                                            "Touch sensor • Ready for $biometricSavedEmail"
-                                        } else if (biometricCapability == BiometricCapability.NONE_ENROLLED) {
-                                            "Sign in with password to enroll fingerprint"
-                                        } else {
-                                            "Tap after signing in to register your fingerprint"
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    Icon(
+                                        imageVector = Icons.Default.Security,
+                                        contentDescription = null,
+                                        tint = GoldAccent.copy(alpha = 0.9f),
+                                        modifier = Modifier.size(20.dp)
                                     )
                                 }
                             }

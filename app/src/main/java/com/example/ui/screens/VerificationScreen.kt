@@ -35,14 +35,13 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -70,9 +69,11 @@ import com.example.R
 import com.example.data.CatalogData
 import com.example.model.VerificationType
 import com.example.ui.SmartLinkViewModel
+import com.example.ui.components.SmartLinkFilterChip
 import com.example.ui.theme.AmberAccent
-import com.example.ui.theme.EmeraldSuccess
-import com.example.ui.theme.NimcGreen
+import com.example.ui.theme.GoldAccent
+import com.example.ui.theme.GoldBright
+import com.example.ui.theme.NavyPrimary
 import com.example.util.Formatters
 import kotlinx.coroutines.launch
 
@@ -84,17 +85,15 @@ fun VerificationScreen(
     modifier: Modifier = Modifier
 ) {
     val user by viewModel.currentUser.collectAsStateWithLifecycle()
-    val vmStepIndex by viewModel.verificationStepIndex.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val coroutineScope = rememberCoroutineScope()
 
     val initialType = remember(initialServiceId) {
         when (initialServiceId) {
-            "id_nin_ver", "id_nin_val", "id_slip_gen" -> VerificationType.NIN
+            "id_nin_ver", "id_slip_gen" -> VerificationType.NIN
             "id_nin_phone" -> VerificationType.NIN_PHONE
             "id_nin_demography" -> VerificationType.NIN_DEMOGRAPHY
             "id_bvn_ver", "id_premium_slip" -> VerificationType.BVN
-            "id_bvn_retrieval" -> VerificationType.BVN_PHONE
             "id_cac_verification" -> VerificationType.CAC
             else -> VerificationType.NIN
         }
@@ -117,13 +116,7 @@ fun VerificationScreen(
     }
 
     var selectedSlipId by remember(slipOptions, initialServiceId) {
-        mutableStateOf(
-            when {
-                initialServiceId == "id_slip_gen" -> "NIN_PREMIUM_WHITE"
-                slipOptions.isNotEmpty() -> slipOptions.first().id
-                else -> "DIGITAL_REPORT"
-            }
-        )
+        mutableStateOf(slipOptions.firstOrNull()?.id ?: "DIGITAL_REPORT")
     }
 
     var ndpaConsent by remember { mutableStateOf(false) }
@@ -141,8 +134,6 @@ fun VerificationScreen(
     val selectedSlip = slipOptions.firstOrNull { it.id == selectedSlipId }
     val previewDrawableRes = when (selectedSlip?.id) {
         "NIN_PREMIUM_WHITE" -> R.drawable.slip_preview_nin_premium
-        "NIN_REGULAR" -> R.drawable.slip_preview_nin_regular
-        "BVN_SLIP_1" -> R.drawable.slip_preview_bvn_slip
         "BVN_CARD" -> R.drawable.slip_preview_bvn_card
         else -> null
     }
@@ -190,7 +181,7 @@ fun VerificationScreen(
                         text = "Wallet Balance: ${Formatters.formatNaira(walletBalance, true)}",
                         fontFamily = FontFamily.SansSerif,
                         style = MaterialTheme.typography.labelMedium,
-                        color = EmeraldSuccess
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
             }
@@ -204,19 +195,21 @@ fun VerificationScreen(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                VerificationType.entries.forEach { type ->
-                    val chipLabel = when (type) {
-                        VerificationType.NIN_PHONE -> "NIN Phone (Soon)"
-                        VerificationType.NIN_DEMOGRAPHY -> "NIN Demography (Soon)"
-                        else -> type.name.replace("_", " ")
+                VerificationType.entries
+                    .filter { it != VerificationType.BVN_PHONE }
+                    .forEach { type ->
+                        val chipLabel = when (type) {
+                            VerificationType.NIN_PHONE -> "NIN Phone (Soon)"
+                            VerificationType.NIN_DEMOGRAPHY -> "NIN Demography (Soon)"
+                            else -> type.name.replace("_", " ")
+                        }
+                        SmartLinkFilterChip(
+                            selected = selectedType == type,
+                            onClick = { selectedType = type },
+                            label = { Text(chipLabel) },
+                            modifier = Modifier.testTag("ver_type_${type.name.lowercase()}")
+                        )
                     }
-                    FilterChip(
-                        selected = selectedType == type,
-                        onClick = { selectedType = type },
-                        label = { Text(chipLabel) },
-                        modifier = Modifier.testTag("ver_type_${type.name.lowercase()}")
-                    )
-                }
             }
         }
 
@@ -258,7 +251,7 @@ fun VerificationScreen(
                                     )
                                 }
                                 Text(
-                                    text = "${selectedType.title.replace(" (Coming Soon)", "")} is currently undergoing NIMC gateway upgrade and will be enabled shortly.",
+                                    text = "${selectedType.title.replace(" (Coming Soon)", "")} will be available shortly.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
@@ -357,8 +350,8 @@ fun VerificationScreen(
                         OutlinedTextField(
                             value = extraName,
                             onValueChange = { extraName = it },
-                            label = { Text("Holder Reference Name (Optional)") },
-                            placeholder = { Text("Leave blank to auto-resolve registry record") },
+                            label = { Text("Holder Name (Optional)") },
+                            placeholder = { Text("Optional") },
                             singleLine = true,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -378,11 +371,10 @@ fun VerificationScreen(
                                 onClick = { selectedSlipId = option.id },
                                 shape = RoundedCornerShape(12.dp),
                                 border = BorderStroke(
-                                    width = if (selected) 1.5.dp else 1.dp,
-                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                                    width = if (selected) 2.dp else 1.dp,
+                                    color = if (selected) GoldAccent else MaterialTheme.colorScheme.outline
                                 ),
-                                color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                                else MaterialTheme.colorScheme.surface,
+                                color = if (selected) NavyPrimary else MaterialTheme.colorScheme.surface,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("slip_option_${option.id.lowercase()}")
@@ -393,36 +385,40 @@ fun VerificationScreen(
                                 ) {
                                     RadioButton(
                                         selected = selected,
-                                        onClick = { selectedSlipId = option.id }
+                                        onClick = { selectedSlipId = option.id },
+                                        colors = RadioButtonDefaults.colors(
+                                            selectedColor = GoldAccent,
+                                            unselectedColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Row(
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text(option.name, style = MaterialTheme.typography.titleSmall)
+                                            Text(
+                                                text = option.name,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
+                                            )
                                             Surface(
-                                                color = NimcGreen.copy(alpha = 0.14f),
+                                                color = if (selected) GoldAccent.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant,
                                                 shape = RoundedCornerShape(50)
                                             ) {
                                                 Text(
                                                     text = option.badge,
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = NimcGreen,
+                                                    color = if (selected) GoldBright else MaterialTheme.colorScheme.primary,
                                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                                 )
                                             }
                                         }
-                                        Text(
-                                            text = "${option.dimensions} • ${option.description}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
                                     }
                                     Text(
                                         text = Formatters.formatNaira(option.price),
                                         style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.primary,
+                                        color = if (selected) GoldBright else MaterialTheme.colorScheme.primary,
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
@@ -465,7 +461,7 @@ fun VerificationScreen(
                                                     fontWeight = FontWeight.SemiBold
                                                 )
                                                 Text(
-                                                    text = "${selectedSlip.dimensions} • ${Formatters.formatNaira(selectedSlip.price)}",
+                                                    text = Formatters.formatNaira(selectedSlip.price),
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
@@ -528,7 +524,7 @@ fun VerificationScreen(
                                 modifier = Modifier.testTag("verification_ndpa_checkbox")
                             )
                             Text(
-                                text = "I confirm explicit data-owner consent in compliance with NDPA 2023 before querying registry records.",
+                                text = "I confirm data-owner consent for this verification.",
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.weight(1f)
                             )
@@ -558,31 +554,11 @@ fun VerificationScreen(
                                         .size(18.dp)
                                 )
                                 Text(
-                                    text = "Note: If you enter an invalid or wrong NIN/BVN and it returns \"No Record Found\", ₦50 will be deducted from your wallet instead of the full slip/card price. Verified slips/cards auto-download to your device storage immediately.",
+                                    text = "Invalid NIN/BVN lookup fee: ₦50. Verified PDF downloads automatically.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
-                        }
-                    }
-
-                    if (isProcessing) {
-                        val activeStep = vmStepIndex.coerceIn(1, 3)
-                        val stepText = when (activeStep) {
-                            1 -> "Step 1/3: Validating input format & wallet funds..."
-                            2 -> "Step 2/3: Verifying identity record securely..."
-                            else -> "Step 3/3: Overlaying data & portrait and downloading PDF..."
-                        }
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = stepText,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            LinearProgressIndicator(
-                                progress = { activeStep / 3f },
-                                modifier = Modifier.fillMaxWidth()
-                            )
                         }
                     }
 
@@ -684,7 +660,7 @@ fun VerificationScreen(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "${selectedSlip.dimensions} • ${Formatters.formatNaira(selectedSlip.price)}",
+                                text = Formatters.formatNaira(selectedSlip.price),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.primary
                             )

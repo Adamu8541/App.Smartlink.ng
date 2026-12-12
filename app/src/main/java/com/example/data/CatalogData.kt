@@ -15,37 +15,21 @@ object CatalogData {
         SlipFormatOption(
             id = "NIN_PREMIUM_WHITE",
             name = "Premium Card",
-            badge = "CR80 Card",
+            badge = "Premium",
             price = 200.0,
-            dimensions = "CR80 Plastic Card Size",
-            description = "High-fidelity wallet-sized CR80 plastic ID card layout with 2D QR code."
-        ),
-        SlipFormatOption(
-            id = "NIN_REGULAR",
-            name = "Regular Slip",
-            badge = "Basic Slip",
-            price = 180.0,
-            dimensions = "Standard A4 / Letter",
-            description = "Printable regular NIN verification slip with tracking ID and QR seal."
+            dimensions = "",
+            description = ""
         )
     )
 
     val bvnSlipOptions = listOf(
         SlipFormatOption(
-            id = "BVN_SLIP_1",
-            name = "BVN Slip",
-            badge = "Digital Slip",
-            price = 200.0,
-            dimensions = "Standard A4 / Letter",
-            description = "Official BVN verification printout with scannable QR verification seal."
-        ),
-        SlipFormatOption(
             id = "BVN_CARD",
-            name = "BVN Card",
-            badge = "Plastic Card",
+            name = "Premium Card",
+            badge = "Premium",
             price = 200.0,
-            dimensions = "CR80 Plastic Card Size",
-            description = "Verified BVN premium wallet identity card with banking security watermark."
+            dimensions = "",
+            description = ""
         )
     )
 
@@ -62,11 +46,11 @@ object CatalogData {
         ),
         ServiceItem(
             id = "id_slip_gen",
-            name = "NIN ID Card & Slip Generation",
+            name = "NIN Premium Card",
             category = ServiceCategory.IDENTITY,
-            description = "Generate and preview printable Regular and Premium CR80 Plastic NIN slips.",
+            description = "Generate and download your printable Premium NIN Card.",
             price = 200.0,
-            actionLabel = "Generate NIN Slip",
+            actionLabel = "Generate NIN Card",
             badge = "Printable"
         ),
         ServiceItem(
@@ -89,14 +73,6 @@ object CatalogData {
             badge = "Coming Soon",
             processingTime = "Coming Soon"
         ),
-        ServiceItem(
-            id = "id_nin_val",
-            name = "NIN Validation",
-            category = ServiceCategory.IDENTITY,
-            description = "Verify legal validation status of a National Identification Number against federal registries.",
-            price = 500.0,
-            actionLabel = "Validate NIN"
-        ),
 
         // 2. BVN & BANKING
         ServiceItem(
@@ -110,20 +86,12 @@ object CatalogData {
         ),
         ServiceItem(
             id = "id_premium_slip",
-            name = "BVN Slip & Plastic ID Card",
+            name = "BVN Premium Card",
             category = ServiceCategory.BANKING,
-            description = "Generate and print verified BVN identity slips and CR80 plastic wallet cards.",
+            description = "Generate and download verified BVN Premium Card.",
             price = 200.0,
-            actionLabel = "Generate BVN Slip",
+            actionLabel = "Generate BVN Card",
             badge = "Verified"
-        ),
-        ServiceItem(
-            id = "id_bvn_retrieval",
-            name = "BVN Phone Retrieval",
-            category = ServiceCategory.BANKING,
-            description = "Retrieve BVN details securely using registered phone number and biographical record match.",
-            price = 500.0,
-            actionLabel = "Retrieve BVN"
         ),
 
         // 3. VTU & UTILITIES
@@ -414,9 +382,9 @@ object CatalogData {
         BillPlan("show_ent", "SHOWMAX", "Showmax Entertainment", "STREAM", "30 Days", 3500.0, BillCategoryType.CABLE_TV),
 
         // Education
-        BillPlan("waec_pin", "WAEC", "WAEC Result Checker e-PIN", "DIRECT", "Instant PIN", 3200.0, BillCategoryType.EDUCATION),
-        BillPlan("neco_pin", "NECO", "NECO Result Token", "DIRECT", "Instant Token", 1500.0, BillCategoryType.EDUCATION),
-        BillPlan("jamb_utme", "JAMB", "JAMB UTME / DE ePIN", "DIRECT", "Instant ePIN", 4500.0, BillCategoryType.EDUCATION),
-        BillPlan("nabteb_pin", "NABTEB", "NABTEB Result Scratch Card", "DIRECT", "Instant PIN", 1500.0, BillCategoryType.EDUCATION)
+        BillPlan("waec_pin", "WAEC", "WAEC Result Checker e-PIN", "DIRECT", "", 3200.0, BillCategoryType.EDUCATION),
+        BillPlan("neco_pin", "NECO", "NECO Result Token", "DIRECT", "", 1500.0, BillCategoryType.EDUCATION),
+        BillPlan("jamb_utme", "JAMB", "JAMB UTME / DE ePIN", "DIRECT", "", 4500.0, BillCategoryType.EDUCATION),
+        BillPlan("nabteb_pin", "NABTEB", "NABTEB Result Scratch Card", "DIRECT", "", 1500.0, BillCategoryType.EDUCATION)
     )
 }

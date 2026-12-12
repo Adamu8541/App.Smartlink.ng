@@ -340,7 +340,9 @@ object PdfExportHelper {
             add("Transaction Reference" to transaction.reference)
             add("Transaction Type" to transaction.type.name.replace("_", " "))
             add("Description" to transaction.description)
-            if (transaction.recipientDetails.isNotBlank()) add("Recipient / Meter / ID" to transaction.recipientDetails)
+            if (transaction.recipientDetails.isNotBlank()) {
+                add(com.example.ui.components.recipientLabelForTransaction(transaction.type) to transaction.recipientDetails)
+            }
             add("Service Amount" to Formatters.formatNaira(transaction.amount, true))
             if (transaction.fee > 0.0) add("Convenience Fee" to Formatters.formatNaira(transaction.fee, true))
             add("Total Settled" to Formatters.formatNaira(transaction.amount + transaction.fee, true))

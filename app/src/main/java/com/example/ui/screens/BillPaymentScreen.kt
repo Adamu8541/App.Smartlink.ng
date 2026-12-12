@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -23,16 +24,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -41,13 +47,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.testTag
@@ -55,6 +62,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.CatalogData
@@ -63,10 +71,15 @@ import com.example.model.BillPlan
 import com.example.model.CustomerValidationInfo
 import com.example.ui.SmartLinkViewModel
 import com.example.ui.components.ProvideSafeTextToolbar
-import com.example.ui.theme.EmeraldSuccess
-import com.example.ui.theme.NimcGreen
+import com.example.ui.components.SmartLinkFilterChip
+import com.example.ui.theme.GoldAccent
+import com.example.ui.theme.GoldBright
+import com.example.ui.theme.NavyPrimary
 import com.example.util.Formatters
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BillPaymentScreen(
     initialCategoryName: String,
@@ -87,28 +100,32 @@ fun BillPaymentScreen(
 
     var selectedCategory by remember(startCategory) { mutableStateOf(startCategory) }
 
-    val providersForCategory = remember(selectedCategory) {
-        CatalogData.billProviders.filter { it.category == selectedCategory }
+    var providersForCategory by remember(selectedCategory) {
+        mutableStateOf(CatalogData.billProviders.filter { it.category == selectedCategory })
     }
 
     var selectedProviderCode by remember(selectedCategory, initialProviderCode) {
-        val defaultCode = if (initialProviderCode.isNotBlank() && providersForCategory.any { it.code == initialProviderCode }) {
-            initialProviderCode
+        val initialList = CatalogData.billProviders.filter { it.category == selectedCategory }
+        val defaultCode = if (initialProviderCode.isNotBlank() && initialList.any { it.code.equals(initialProviderCode, ignoreCase = true) }) {
+            initialProviderCode.uppercase()
         } else {
-            providersForCategory.firstOrNull()?.code.orEmpty()
+            initialList.firstOrNull()?.code.orEmpty()
         }
         mutableStateOf(defaultCode)
     }
 
-    val selectedProvider = providersForCategory.firstOrNull { it.code == selectedProviderCode }
-        ?: providersForCategory.first()
+    val selectedProvider = providersForCategory.firstOrNull { it.code.equals(selectedProviderCode, ignoreCase = true) }
+        ?: providersForCategory.firstOrNull()
+        ?: CatalogData.billProviders.first { it.category == selectedCategory }
 
+    var providerDropdownExpanded by remember(selectedCategory) { mutableStateOf(false) }
     var dataTypeFilter by remember { mutableStateOf("ALL") }
     var validityFilter by remember { mutableStateOf("ALL") }
     var meterType by remember { mutableStateOf("PREPAID") }
     var customerId by remember { mutableStateOf("") }
     var customAmountText by remember { mutableStateOf("") }
     var validationInfo by remember { mutableStateOf<CustomerValidationInfo?>(null) }
+    var refreshTrigger by remember { mutableIntStateOf(0) }
 
     var availablePlans by remember(selectedCategory, selectedProvider.code) {
         mutableStateOf(
@@ -118,6 +135,30 @@ fun BillPaymentScreen(
         )
     }
     var isLoadingPlans by remember { mutableStateOf(false) }
+
+    val dataTypeOptions = remember(availablePlans, selectedCategory) {
+        if (selectedCategory != BillCategoryType.DATA) emptyList()
+        else {
+            val defaults = listOf("ALL", "SME", "CORPORATE", "GIFTING", "DIRECT")
+            val liveTypes = availablePlans
+                .map { it.dataType.trim().uppercase() }
+                .filter { it.isNotBlank() }
+                .distinct()
+            (defaults + liveTypes).distinct()
+        }
+    }
+
+    val validityOptions = remember(availablePlans, selectedCategory) {
+        if (selectedCategory != BillCategoryType.DATA) emptyList()
+        else {
+            val defaults = listOf("ALL", "1 Day", "7 Days", "30 Days")
+            val liveValidities = availablePlans
+                .map { it.validity.trim() }
+                .filter { it.isNotBlank() }
+                .distinct()
+            (defaults + liveValidities).distinctBy { it.lowercase() }
+        }
+    }
 
     val plansForProvider = remember(availablePlans, selectedCategory, selectedProvider.code, dataTypeFilter, validityFilter) {
         availablePlans.filter { plan ->
@@ -151,11 +192,12 @@ fun BillPaymentScreen(
         }
     }
 
-    LaunchedEffect(selectedCategory) {
+    LaunchedEffect(selectedCategory, refreshTrigger) {
         validationInfo = null
         errorMessage = null
         dialogError = null
         showConfirmDialog = false
+        providerDropdownExpanded = false
         dataTypeFilter = "ALL"
         validityFilter = "ALL"
         if (selectedCategory == BillCategoryType.DATA) {
@@ -166,9 +208,18 @@ fun BillPaymentScreen(
         } else {
             ""
         }
+
+        // Sync active providers for the selected category from the live server
+        val liveProviders = viewModel.loadBillProviders(selectedCategory)
+        if (liveProviders.isNotEmpty()) {
+            providersForCategory = liveProviders
+            if (liveProviders.none { it.code.equals(selectedProviderCode, ignoreCase = true) }) {
+                selectedProviderCode = liveProviders.first().code
+            }
+        }
     }
 
-    LaunchedEffect(selectedCategory, selectedProvider.code) {
+    LaunchedEffect(selectedCategory, selectedProvider.code, refreshTrigger) {
         validationInfo = null
         errorMessage = null
         dialogError = null
@@ -177,10 +228,28 @@ fun BillPaymentScreen(
         if (selectedCategory == BillCategoryType.DATA) {
             selectedPlan = null
         }
-        if (selectedCategory != BillCategoryType.ELECTRICITY) {
-            isLoadingPlans = true
-            availablePlans = viewModel.loadBillPlans(selectedCategory, selectedProvider.code)
-            isLoadingPlans = false
+
+        // Initial real-time price sync from active provider + automatic background re-sync on price changes
+        while (true) {
+            if (!isBusy) {
+                isLoadingPlans = true
+                val syncedPlans = viewModel.loadBillPlans(
+                    category = selectedCategory,
+                    providerCode = selectedProvider.code,
+                    forceRefresh = true
+                )
+                if (syncedPlans.isNotEmpty() || selectedCategory == BillCategoryType.ELECTRICITY) {
+                    availablePlans = syncedPlans
+                    val currentId = selectedPlan?.id
+                    if (currentId != null) {
+                        syncedPlans.firstOrNull { it.id == currentId }?.let { updated ->
+                            selectedPlan = updated
+                        }
+                    }
+                }
+                isLoadingPlans = false
+            }
+            delay(25_000L)
         }
     }
 
@@ -193,13 +262,35 @@ fun BillPaymentScreen(
     val isBelowElectricityMin = requiresCustomAmount &&
         customAmountText.isNotBlank() &&
         effectiveAmount < Formatters.MIN_ELECTRICITY_AMOUNT
-    val feeCharge = if (selectedCategory == BillCategoryType.ELECTRICITY || selectedCategory == BillCategoryType.CABLE_TV) 100.0 else 0.0
+    val feeCharge = if (selectedCategory == BillCategoryType.CABLE_TV) 100.0 else 0.0
 
     val customerFieldLabel = when (selectedCategory) {
         BillCategoryType.DATA -> "Recipient Nigerian Phone Number"
         BillCategoryType.ELECTRICITY -> "Electricity Meter Number ($meterType)"
         BillCategoryType.CABLE_TV -> "Smartcard / IUC Number"
         BillCategoryType.EDUCATION -> "Candidate Phone / JAMB Profile Code"
+    }
+
+    val confirmRecipientLabel = when (selectedCategory) {
+        BillCategoryType.DATA -> "Phone Number"
+        BillCategoryType.ELECTRICITY -> "Meter Number"
+        BillCategoryType.CABLE_TV -> "Smartcard / IUC Number"
+        BillCategoryType.EDUCATION -> "Candidate Phone / Profile Code"
+    }
+
+    val confirmDialogTitle = when (selectedCategory) {
+        BillCategoryType.DATA -> "Confirm Data Purchase"
+        BillCategoryType.ELECTRICITY -> "Confirm Electricity Purchase"
+        BillCategoryType.CABLE_TV -> "Confirm Cable TV Subscription"
+        BillCategoryType.EDUCATION -> "Confirm Exam PIN Purchase"
+    }
+
+    val electricityPresetAmounts = remember(availablePlans, selectedCategory) {
+        if (selectedCategory == BillCategoryType.ELECTRICITY && availablePlans.isNotEmpty()) {
+            availablePlans.map { it.amount.toInt().toString() }.distinct()
+        } else {
+            listOf("1000", "2000", "5000", "10000")
+        }
     }
 
     LazyColumn(
@@ -226,13 +317,20 @@ fun BillPaymentScreen(
                         text = "Balance: ${Formatters.formatNaira(user?.walletBalance ?: 0.0, true)} • ${selectedCategory.eta}",
                         fontFamily = FontFamily.SansSerif,
                         style = MaterialTheme.typography.labelMedium,
-                        color = EmeraldSuccess
+                        color = MaterialTheme.colorScheme.primary
                     )
+                }
+                IconButton(
+                    enabled = !isLoadingPlans,
+                    onClick = { refreshTrigger++ },
+                    modifier = Modifier.testTag("bills_sync_prices_button")
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Sync Live Prices")
                 }
             }
         }
 
-        // Category Chips
+        // Category Chips (Dark Blue + Gold active styling)
         item {
             Row(
                 modifier = Modifier
@@ -241,7 +339,7 @@ fun BillPaymentScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 BillCategoryType.entries.forEach { category ->
-                    FilterChip(
+                    SmartLinkFilterChip(
                         selected = selectedCategory == category,
                         onClick = { selectedCategory = category },
                         label = { Text(category.label) },
@@ -251,72 +349,119 @@ fun BillPaymentScreen(
             }
         }
 
-        // Provider Selector
+        // Provider Drop-Down Selector (All 4 Categories)
         item {
-            Text("Select Provider", style = MaterialTheme.typography.titleSmall)
-            Spacer(Modifier.height(6.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                providersForCategory.forEach { provider ->
-                    FilterChip(
-                        selected = selectedProvider.code == provider.code,
-                        onClick = { selectedProviderCode = provider.code },
-                        label = { Text(provider.name) },
-                        modifier = Modifier.testTag("bill_provider_${provider.code.lowercase()}")
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                ExposedDropdownMenuBox(
+                    expanded = providerDropdownExpanded,
+                    onExpandedChange = { providerDropdownExpanded = !providerDropdownExpanded }
+                ) {
+                    OutlinedTextField(
+                        value = selectedProvider.name,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Select ${selectedCategory.label} Provider") },
+                        trailingIcon = {
+                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = providerDropdownExpanded)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                            .testTag("bill_provider_dropdown")
                     )
+                    ExposedDropdownMenu(
+                        expanded = providerDropdownExpanded,
+                        onDismissRequest = { providerDropdownExpanded = false }
+                    ) {
+                        providersForCategory.forEach { provider ->
+                            val isSelected = selectedProvider.code.equals(provider.code, ignoreCase = true)
+                            DropdownMenuItem(
+                                text = {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = provider.name,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface
+                                        )
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = Icons.Default.CheckCircle,
+                                                contentDescription = "Active Provider",
+                                                tint = GoldAccent,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                },
+                                onClick = {
+                                    selectedProviderCode = provider.code
+                                    providerDropdownExpanded = false
+                                },
+                                modifier = Modifier
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    .let { mod ->
+                                        if (isSelected) {
+                                            mod
+                                                .background(NavyPrimary, RoundedCornerShape(10.dp))
+                                                .border(1.5.dp, GoldAccent, RoundedCornerShape(10.dp))
+                                        } else {
+                                            mod
+                                        }
+                                    }
+                                    .testTag("bill_provider_${provider.code.lowercase()}")
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        // Meter Type & Data Filters
+        // Meter Type & Data Filter Drop-Downs (Dark Blue + Gold active styling)
         if (selectedCategory == BillCategoryType.ELECTRICITY) {
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("PREPAID", "POSTPAID").forEach { type ->
-                        FilterChip(
-                            selected = meterType == type,
-                            onClick = { meterType = type },
-                            label = { Text("$type Meter") },
-                            modifier = Modifier.testTag("meter_type_${type.lowercase()}")
-                        )
-                    }
-                }
+                BillFilterDropdown(
+                    label = "Meter Type",
+                    selectedValue = meterType,
+                    options = listOf("PREPAID", "POSTPAID"),
+                    displayTransform = { if (it == "PREPAID") "Prepaid Meter" else "Postpaid Meter" },
+                    onSelect = { meterType = it },
+                    fieldTestTag = "meter_type_dropdown",
+                    optionTagPrefix = "meter_type_",
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
 
         if (selectedCategory == BillCategoryType.DATA) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf("ALL", "SME", "CORPORATE", "GIFTING", "DIRECT").forEach { dt ->
-                            FilterChip(
-                                selected = dataTypeFilter == dt,
-                                onClick = { dataTypeFilter = dt },
-                                label = { Text(dt) },
-                                modifier = Modifier.testTag("data_type_${dt.lowercase()}")
-                            )
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf("ALL", "1 Day", "7 Days", "30 Days").forEach { dur ->
-                            FilterChip(
-                                selected = validityFilter == dur,
-                                onClick = { validityFilter = dur },
-                                label = { Text(dur) },
-                                modifier = Modifier.testTag("data_dur_${dur.lowercase().replace(" ", "_")}")
-                            )
-                        }
-                    }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    BillFilterDropdown(
+                        label = "Data Type",
+                        selectedValue = dataTypeFilter,
+                        options = dataTypeOptions,
+                        displayTransform = { if (it == "ALL") "All Types" else it },
+                        onSelect = { dataTypeFilter = it },
+                        fieldTestTag = "data_type_dropdown",
+                        optionTagPrefix = "data_type_",
+                        modifier = Modifier.weight(1f)
+                    )
+                    BillFilterDropdown(
+                        label = "Validity",
+                        selectedValue = validityFilter,
+                        options = validityOptions,
+                        displayTransform = { if (it == "ALL") "All Validity" else it },
+                        onSelect = { validityFilter = it },
+                        fieldTestTag = "data_validity_dropdown",
+                        optionTagPrefix = "data_dur_",
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         }
@@ -394,7 +539,8 @@ fun BillPaymentScreen(
 
                     validationInfo?.takeIf { it.valid }?.let { info ->
                         Surface(
-                            color = EmeraldSuccess.copy(alpha = 0.12f),
+                            color = NavyPrimary,
+                            border = BorderStroke(1.5.dp, GoldAccent),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -403,10 +549,10 @@ fun BillPaymentScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Default.CheckCircle, contentDescription = "Validated", tint = NimcGreen)
+                                Icon(Icons.Default.CheckCircle, contentDescription = "Validated", tint = GoldAccent)
                                 Column {
-                                    Text(info.customerName, style = MaterialTheme.typography.titleSmall, color = NimcGreen)
-                                    Text(info.customerAddress, style = MaterialTheme.typography.bodySmall)
+                                    Text(info.customerName, style = MaterialTheme.typography.titleSmall, color = Color.White, fontWeight = FontWeight.Bold)
+                                    Text(info.customerAddress, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.85f))
                                 }
                             }
                         }
@@ -423,11 +569,12 @@ fun BillPaymentScreen(
                             placeholder = { Text("Minimum ₦1,000 (e.g. 5000)") },
                             isError = isBelowElectricityMin,
                             supportingText = {
+                                val syncTag = if (isLoadingPlans) " • Syncing live tariff..." else " • No extra service charge"
                                 Text(
                                     if (isBelowElectricityMin) {
                                         "Minimum electricity purchase amount is ₦1,000."
                                     } else {
-                                        "Minimum ₦1,000 • Numbers only"
+                                        "Minimum ₦1,000 • Numbers only$syncTag"
                                     }
                                 )
                             },
@@ -441,8 +588,8 @@ fun BillPaymentScreen(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            listOf("1000", "2000", "5000", "10000").forEach { preset ->
-                                FilterChip(
+                            electricityPresetAmounts.forEach { preset ->
+                                SmartLinkFilterChip(
                                     selected = customAmountText == preset,
                                     onClick = { customAmountText = preset },
                                     label = { Text("₦$preset") },
@@ -466,7 +613,7 @@ fun BillPaymentScreen(
         // Plans List (if non-custom amount)
         if (!requiresCustomAmount) {
             item {
-                val loadingSuffix = if (isLoadingPlans) " • Syncing live plans..." else ""
+                val loadingSuffix = if (isLoadingPlans) " • Syncing live prices..." else ""
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = "Select Plan / Bouquet (${plansForProvider.size})$loadingSuffix",
@@ -474,7 +621,7 @@ fun BillPaymentScreen(
                     )
                     if (selectedCategory == BillCategoryType.DATA) {
                         Text(
-                            text = "Enter a valid 11-digit recipient number and tap any plan to review and confirm purchase.",
+                            text = "Enter a valid 11-digit phone number and tap any plan to review and confirm purchase.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -483,6 +630,13 @@ fun BillPaymentScreen(
             }
             items(plansForProvider, key = { it.id }) { plan ->
                 val isSelected = selectedPlan?.id == plan.id
+                val subtitleText = if (selectedCategory == BillCategoryType.EDUCATION) {
+                    plan.dataType.ifBlank { "INSTANT PIN" }
+                } else {
+                    listOf(plan.dataType, plan.validity)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" • ")
+                }
                 Card(
                     onClick = {
                         selectedPlan = plan
@@ -504,12 +658,11 @@ fun BillPaymentScreen(
                         .fillMaxWidth()
                         .testTag("bill_plan_${plan.id}"),
                     colors = CardDefaults.cardColors(
-                        containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                        else MaterialTheme.colorScheme.surface
+                        containerColor = if (isSelected) NavyPrimary else MaterialTheme.colorScheme.surface
                     ),
                     border = BorderStroke(
-                        width = if (isSelected) 1.5.dp else 1.dp,
-                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                        width = if (isSelected) 2.dp else 1.dp,
+                        color = if (isSelected) GoldAccent else MaterialTheme.colorScheme.outline
                     )
                 ) {
                     Row(
@@ -520,17 +673,24 @@ fun BillPaymentScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(plan.planName, style = MaterialTheme.typography.titleSmall)
                             Text(
-                                text = "${plan.dataType} • ${plan.validity}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = plan.planName,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
                             )
+                            if (subtitleText.isNotBlank()) {
+                                Text(
+                                    text = subtitleText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isSelected) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                         Text(
                             text = Formatters.formatNaira(plan.amount),
                             style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = if (isSelected) GoldBright else MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -606,7 +766,7 @@ fun BillPaymentScreen(
                 }
             },
             title = {
-                Text(if (selectedCategory == BillCategoryType.DATA) "Confirm Data Purchase" else "Confirm Bill Payment")
+                Text(confirmDialogTitle)
             },
             text = {
                 ProvideSafeTextToolbar {
@@ -615,7 +775,10 @@ fun BillPaymentScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Provider: ${selectedProvider.name}")
                         selectedPlan?.let { Text("Plan: ${it.planName}") }
-                        Text("Recipient / Meter: $customerId")
+                        if (selectedCategory == BillCategoryType.ELECTRICITY) {
+                            Text("Meter Type: $meterType")
+                        }
+                        Text("$confirmRecipientLabel: $customerId")
                         validationInfo?.customerName?.takeIf { it.isNotBlank() }?.let {
                             Text("Customer Name: $it", fontWeight = FontWeight.SemiBold)
                         }
@@ -647,7 +810,7 @@ fun BillPaymentScreen(
                             )
                         } else if (selectedCategory == BillCategoryType.DATA) {
                             Text(
-                                text = "Verify the recipient phone number and bundle above before confirming to avoid accidental purchases.",
+                                text = "Verify the phone number and bundle above before confirming to avoid accidental purchases.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -730,3 +893,90 @@ fun BillPaymentScreen(
         )
     }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BillFilterDropdown(
+    label: String,
+    selectedValue: String,
+    options: List<String>,
+    displayTransform: (String) -> String = { it },
+    onSelect: (String) -> Unit,
+    fieldTestTag: String,
+    optionTagPrefix: String,
+    modifier: Modifier = Modifier
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = !expanded },
+        modifier = modifier
+    ) {
+        OutlinedTextField(
+            value = displayTransform(selectedValue),
+            onValueChange = {},
+            readOnly = true,
+            singleLine = true,
+            label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                .testTag(fieldTestTag)
+        )
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            options.forEach { option ->
+                val isSelected = selectedValue.equals(option, ignoreCase = true)
+                val optionTag = optionTagPrefix + option.lowercase().replace(" ", "_")
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = displayTransform(option),
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (isSelected) {
+                                Spacer(Modifier.width(8.dp))
+                                Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = "Selected",
+                                    tint = GoldAccent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    },
+                    onClick = {
+                        onSelect(option)
+                        expanded = false
+                    },
+                    modifier = Modifier
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .let { mod ->
+                            if (isSelected) {
+                                mod
+                                    .background(NavyPrimary, RoundedCornerShape(10.dp))
+                                    .border(1.5.dp, GoldAccent, RoundedCornerShape(10.dp))
+                            } else {
+                                mod
+                            }
+                        }
+                        .testTag(optionTag)
+                )
+            }
+        }
+    }
+}
+

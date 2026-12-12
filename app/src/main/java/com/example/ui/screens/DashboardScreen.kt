@@ -38,7 +38,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -71,6 +70,7 @@ import com.example.model.UserRole
 import com.example.ui.SmartLinkViewModel
 import com.example.ui.components.ServiceCatalogCard
 import com.example.ui.components.ServiceIconBox
+import com.example.ui.components.SmartLinkFilterChip
 import com.example.ui.components.WalletBalancePill
 import com.example.ui.components.openWhatsAppDesk
 import com.example.ui.theme.BlueAccent
@@ -176,7 +176,7 @@ fun DashboardScreen(
                         onClick = { viewModel.refreshData() },
                         modifier = Modifier.testTag("dashboard_refresh_button")
                     ) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Refresh Ledger")
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh History")
                     }
                     IconButton(
                         onClick = onOpenSecurity,
@@ -385,7 +385,7 @@ fun DashboardScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 popularRecharges.forEach { (label, category, provider) ->
-                    FilterChip(
+                    SmartLinkFilterChip(
                         selected = false,
                         onClick = { onOpenBills(category, provider) },
                         label = { Text(label) },
@@ -533,7 +533,7 @@ fun ServicesExplorerScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 ServiceCategory.entries.forEach { category ->
-                    FilterChip(
+                    SmartLinkFilterChip(
                         selected = selectedCategory == category,
                         onClick = { selectedCategory = category },
                         label = { Text(category.label) },

@@ -41,7 +41,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -78,6 +77,7 @@ import com.example.R
 import com.example.model.TransactionType
 import com.example.model.VerificationType
 import com.example.ui.SmartLinkViewModel
+import com.example.ui.components.SmartLinkFilterChip
 import com.example.ui.components.WalletBalancePill
 import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.BlueAccent
@@ -184,7 +184,7 @@ fun HistoryScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Activity Ledger", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                Text("History", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -285,7 +285,7 @@ fun HistoryScreen(
                         "IDENTITY" to "Identity",
                         "BILLS" to "Bills & VTU"
                     ).forEach { (key, label) ->
-                        FilterChip(
+                        SmartLinkFilterChip(
                             selected = walletFilter == key,
                             onClick = { walletFilter = key },
                             label = { Text(label) },
@@ -307,7 +307,7 @@ fun HistoryScreen(
                         "BVN" to "BVN Slips",
                         "CAC" to "CAC"
                     ).forEach { (key, label) ->
-                        FilterChip(
+                        SmartLinkFilterChip(
                             selected = slipFilter == key,
                             onClick = { slipFilter = key },
                             label = { Text(label) },
@@ -512,14 +512,7 @@ fun HistoryScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                text = buildString {
-                                    if (evt.reference.isNotBlank()) {
-                                        append("Ref: ")
-                                        append(evt.reference)
-                                        append(" • ")
-                                    }
-                                    append(Formatters.formatDateTime(evt.createdAt))
-                                },
+                                text = Formatters.formatDateTime(evt.createdAt),
                                 fontFamily = JetBrainsMonoFontFamily,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -648,11 +641,13 @@ fun SecurityScreen(
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(activeUser.fullName, style = MaterialTheme.typography.titleMedium)
                         Text(activeUser.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(
-                            text = "Role: ${activeUser.role.name} • Ref: ${activeUser.referralCode}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        if (activeUser.phoneNumber.isNotBlank()) {
+                            Text(
+                                text = activeUser.phoneNumber,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                         WalletBalancePill(
                             balance = activeUser.walletBalance,
                             hideBalance = hideBalance,
@@ -787,7 +782,7 @@ fun SecurityScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             viewModel.supportedTimeoutOptions.forEach { mins ->
-                                FilterChip(
+                                SmartLinkFilterChip(
                                     selected = sessionTimeoutMinutes == mins,
                                     onClick = { viewModel.setSessionTimeoutMinutes(mins) },
                                     label = { Text("${mins}m") },
@@ -870,7 +865,7 @@ fun SecurityScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        FilterChip(
+                        SmartLinkFilterChip(
                             selected = securityTabIndex == 0,
                             onClick = {
                                 securityTabIndex = 0
@@ -882,7 +877,7 @@ fun SecurityScreen(
                             },
                             modifier = Modifier.testTag("security_tab_pin")
                         )
-                        FilterChip(
+                        SmartLinkFilterChip(
                             selected = securityTabIndex == 1,
                             onClick = {
                                 securityTabIndex = 1

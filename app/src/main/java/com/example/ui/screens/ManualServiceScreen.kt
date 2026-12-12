@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +30,7 @@ import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Person
@@ -41,7 +46,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -70,8 +74,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.FieldType
+import com.example.model.ServiceItem
+import com.example.model.UserProfile
 import com.example.ui.SmartLinkViewModel
 import com.example.ui.components.ServiceIconBox
+import com.example.ui.components.SmartLinkFilterChip
 import com.example.ui.components.openWhatsAppDesk
 import com.example.ui.theme.EmeraldSuccess
 import com.example.util.Formatters
@@ -130,7 +137,7 @@ fun ManualServiceScreen(
                         },
                         fontFamily = FontFamily.SansSerif,
                         style = MaterialTheme.typography.labelMedium,
-                        color = EmeraldSuccess
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
             }
@@ -146,7 +153,10 @@ fun ManualServiceScreen(
                         if (category != null) fieldValues["targetCategory"] = category
                         if (packageName != null) fieldValues["projectType"] = packageName
                     },
-                    onOpenWhatsApp = { openWhatsAppDesk(context, service.name) }
+                    onOpenWhatsApp = { openWhatsAppDesk(context, service.name) },
+                    onSendEmail = {
+                        sendManualServiceRequestEmail(context, service, fieldValues.toMap(), user)
+                    }
                 )
             }
         }
@@ -274,21 +284,42 @@ fun ManualServiceScreen(
 
                         if (!submittedRef.isNullOrBlank()) {
                             Surface(
-                                color = EmeraldSuccess.copy(alpha = 0.14f),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f),
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Row(
+                                Column(
                                     modifier = Modifier.padding(12.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(Icons.Default.AssignmentTurnedIn, contentDescription = null, tint = EmeraldSuccess)
-                                    Text(
-                                        text = "Filing queued successfully! Reference: $submittedRef",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            Icons.Default.AssignmentTurnedIn,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            text = "Request submitted successfully! Our support team has been notified via email.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            sendManualServiceRequestEmail(context, service, fieldValues.toMap(), user)
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(44.dp)
+                                            .testTag("manual_send_email_copy_button")
+                                    ) {
+                                        Icon(Icons.Default.Email, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Send Copy via Email App")
+                                    }
                                 }
                             }
                         }
@@ -333,7 +364,8 @@ private fun WebsiteAppInfoSection(
     selectedFormat: String,
     selectedCategory: String,
     onSelectPreset: (format: String?, category: String?, packageName: String?) -> Unit,
-    onOpenWhatsApp: () -> Unit
+    onOpenWhatsApp: () -> Unit,
+    onSendEmail: () -> Unit
 ) {
     val deliverables = listOf(
         Triple(
@@ -428,7 +460,7 @@ private fun WebsiteAppInfoSection(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 formatOptions.forEach { (shortLabel, fullValue) ->
-                    FilterChip(
+                    SmartLinkFilterChip(
                         selected = selectedFormat == fullValue,
                         onClick = { onSelectPreset(fullValue, null, null) },
                         label = { Text(shortLabel) },
@@ -447,7 +479,7 @@ private fun WebsiteAppInfoSection(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 audiencePresets.forEach { (icon, categoryVal, packageVal) ->
-                    FilterChip(
+                    SmartLinkFilterChip(
                         selected = selectedCategory == categoryVal,
                         onClick = { onSelectPreset(null, categoryVal, packageVal) },
                         leadingIcon = {
@@ -506,6 +538,55 @@ private fun WebsiteAppInfoSection(
                 Spacer(Modifier.width(8.dp))
                 Text("Chat on WhatsApp for Custom Quote")
             }
+
+            OutlinedButton(
+                onClick = onSendEmail,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("ict_email_request_button")
+            ) {
+                Icon(Icons.Default.Email, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Send Build Brief via Email")
+            }
         }
+    }
+}
+
+private fun sendManualServiceRequestEmail(
+    context: Context,
+    service: ServiceItem,
+    fieldValues: Map<String, String>,
+    user: UserProfile?
+) {
+    val subject = "SmartLink NG Request: ${service.name}"
+    val details = buildString {
+        appendLine("Service: ${service.name}")
+        user?.let {
+            appendLine("Applicant: ${it.fullName}")
+            appendLine("Account Email: ${it.email}")
+            if (it.phoneNumber.isNotBlank()) {
+                appendLine("Account Phone: ${it.phoneNumber}")
+            }
+        }
+        appendLine()
+        appendLine("Submitted Form Details:")
+        service.fields.forEach { field ->
+            val v = fieldValues[field.name]?.trim().orEmpty()
+            if (v.isNotBlank()) {
+                appendLine("- ${field.label}: $v")
+            }
+        }
+    }
+    val intent = Intent(Intent.ACTION_SENDTO).apply {
+        data = Uri.parse("mailto:support@smartlinkng.com.ng")
+        putExtra(Intent.EXTRA_EMAIL, arrayOf("support@smartlinkng.com.ng"))
+        putExtra(Intent.EXTRA_SUBJECT, subject)
+        putExtra(Intent.EXTRA_TEXT, details)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(intent) }.onFailure {
+        Toast.makeText(context, "No email app found. Please send to support@smartlinkng.com.ng", Toast.LENGTH_LONG).show()
     }
 }
