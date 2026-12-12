@@ -698,6 +698,14 @@ interface SmartLinkBackendApi {
         @Body body: ManualServiceApiRequest,
         @Header("x-user-id") userIdHeader: String? = null
     ): Response<JsonObject>
+
+    // Server-side Multi-Provider AI Router (Google AI Studio + OpenAI + fallback providers)
+    @POST("api/ai/chat")
+    suspend fun chatWithAiRouter(
+        @Header("Authorization") bearer: String?,
+        @Header("x-user-id") userIdHeader: String,
+        @Body body: AiServerChatRequest
+    ): Response<JsonObject>
 }
 
 object NetworkModule {

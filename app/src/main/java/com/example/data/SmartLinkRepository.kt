@@ -1,12 +1,16 @@
 package com.example.data
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import com.example.model.ActivityEvent
 import com.example.model.BillCategoryType
 import com.example.model.BillPlan
 import com.example.model.BillProvider
 import com.example.model.CacFilingApplication
 import com.example.model.CustomerValidationInfo
+import com.example.model.ReconciliationOutcome
+import com.example.model.ReconciliationReport
 import com.example.model.ServiceItem
 import com.example.model.TransactionStatus
 import com.example.model.TransactionType
@@ -16,6 +20,8 @@ import com.example.model.VerificationRecord
 import com.example.model.VerificationType
 import com.example.model.VirtualAccountInfo
 import com.example.model.WalletTransaction
+import com.example.network.AiChatHistoryTurnDto
+import com.example.network.AiServerChatRequest
 import com.example.network.BillsPayApiRequest
 import com.example.network.BillsValidateCustomerRequest
 import com.example.network.BvnVerifyApiRequest
@@ -101,7 +107,8 @@ import kotlin.math.abs
 
 class SmartLinkRepository(context: Context) {
 
-    private val db = SmartLinkDatabaseHelper(context.applicationContext)
+    private val appContext = context.applicationContext
+    private val db = SmartLinkDatabaseHelper(appContext)
     private val backendApi: SmartLinkBackendApi
         get() = NetworkModule.backendApi
     private val providerApi: SmartLinkBackendApi
@@ -167,6 +174,9 @@ class SmartLinkRepository(context: Context) {
 
     @Volatile
     private var lastLocalPurgeMillis: Long = 0L
+
+    @Volatile
+    private var aiRouterCooldownUntilMillis: Long = 0L
 
     @Volatile
     private var syncInFlight: Boolean = false
@@ -368,6 +378,7 @@ class SmartLinkRepository(context: Context) {
         downloadSlipPdfMissingOnBackend = false
         lastCatalogSyncMillis = 0L
         lastFullSyncMillis = 0L
+        aiRouterCooldownUntilMillis = 0L
         missingSyncEndpoints.clear()
         missingBillEndpoints.clear()
         missingAuthEndpoints.clear()
@@ -4216,6 +4227,226 @@ class SmartLinkRepository(context: Context) {
         return Result.success(updated)
     }
 
+    suspend fun reconcilePaymentOrTransfer(
+        reference: String? = null,
+        expectedAmount: Double? = null
+    ): Result<ReconciliationReport> = withContext(Dispatchers.IO) {
+        val activeUser = _currentUser.value
+            ?: return@withContext Result.failure(IllegalStateException("Please sign in to reconcile a payment or transfer."))
+
+        val cleanRef = reference?.trim().orEmpty()
+        val previousBalance = activeUser.walletBalance
+
+        // Force-sync cloud wallet balance, virtual account deposits, and transaction history
+        val syncResult = syncCloudData(
+            forceCatalog = false,
+            minIntervalMillis = 0L,
+            allowDuringServiceTx = true
+        )
+        if (syncResult.isFailure && !isNetworkConnected(appContext)) {
+            return@withContext Result.failure(
+                IllegalStateException("No internet connection. Please reconnect to reconcile your transfer or payment with the cloud ledger.")
+            )
+        }
+
+        val updatedUser = _currentUser.value ?: activeUser
+        val syncedBalance = updatedUser.walletBalance
+        val balanceDelta = syncedBalance - previousBalance
+        val txList = _transactions.value
+
+        var directMatchedTx: WalletTransaction? = null
+        if (cleanRef.isNotBlank()) {
+            val bearer = activeBearerToken()
+            if (!bearer.isNullOrBlank()) {
+                val directResp = runCatching { backendApi.getTransactionByReference(bearer, cleanRef) }.getOrNull()
+                if (directResp != null && directResp.isSuccessful) {
+                    val body = directResp.body()
+                    val obj = body?.obj("transaction", "data", "result") ?: body
+                    if (obj != null) {
+                        val foundRef = obj.str("reference", "txRef", "transaction_id", "id") ?: cleanRef
+                        val rawAmt = obj.dbl("amount", "total_amount", "totalAmount", "total") ?: (expectedAmount ?: 0.0)
+                        val statusStr = (obj.str("status", "state") ?: "SUCCESS").uppercase()
+                        val txStatus = when {
+                            statusStr.contains("PEND") || statusStr.contains("PROC") -> TransactionStatus.PENDING
+                            statusStr.contains("FAIL") || statusStr.contains("ERR") -> TransactionStatus.FAILED
+                            statusStr.contains("REV") -> TransactionStatus.REVERSED
+                            else -> TransactionStatus.SUCCESS
+                        }
+                        val serviceNameStr = obj.str("serviceName", "service_name", "title", "service") ?: "Reconciled Transaction"
+                        val descStr = obj.str("description", "details", "narration") ?: foundRef
+                        val rawPortal = obj.str("portal", "provider", "channel", "payment_method") ?: "SmartLink NG"
+                        val txType = mapBackendTxType(
+                            raw = (obj.str("entry_type", "type", "service_type") ?: "").uppercase(),
+                            serviceName = serviceNameStr,
+                            description = descStr,
+                            portal = rawPortal,
+                            sourceHint = null,
+                            rawAmount = rawAmt
+                        )
+                        directMatchedTx = WalletTransaction(
+                            id = obj.str("id", "_id") ?: "REC-$foundRef",
+                            userId = updatedUser.uid,
+                            reference = foundRef,
+                            type = txType,
+                            serviceName = sanitizeUserMessage(serviceNameStr),
+                            description = sanitizeUserMessage(descStr),
+                            amount = abs(rawAmt),
+                            fee = abs(obj.dbl("fee", "charge") ?: 0.0),
+                            balanceBefore = obj.dbl("wallet_balance_before", "balanceBefore") ?: syncedBalance,
+                            balanceAfter = obj.dbl("wallet_balance_after", "balanceAfter") ?: syncedBalance,
+                            status = txStatus,
+                            recipientDetails = obj.str("recipient", "recipientDetails", "phone", "meter_number") ?: "",
+                            tokenOrPin = obj.str("token", "pin") ?: "",
+                            portal = sanitizePortalLabel(rawPortal),
+                            createdAt = parseTimestampMillis(obj)
+                        )
+                    }
+                }
+            }
+        }
+
+        val matchedFromLedger = directMatchedTx ?: when {
+            cleanRef.isNotBlank() -> txList.firstOrNull { tx ->
+                tx.reference.equals(cleanRef, ignoreCase = true) ||
+                    tx.id.equals(cleanRef, ignoreCase = true) ||
+                    tx.reference.contains(cleanRef, ignoreCase = true) ||
+                    tx.description.contains(cleanRef, ignoreCase = true)
+            }
+            expectedAmount != null && expectedAmount > 0.0 -> {
+                txList.firstOrNull { tx ->
+                    tx.type == TransactionType.WALLET_FUNDING && abs(tx.amount - expectedAmount) < 1.0
+                } ?: txList.firstOrNull { tx ->
+                    abs(tx.amount - expectedAmount) < 1.0
+                }
+            }
+            else -> {
+                txList.firstOrNull { tx -> tx.status == TransactionStatus.PENDING }
+                    ?: txList.firstOrNull { tx -> tx.type == TransactionType.WALLET_FUNDING }
+                    ?: txList.firstOrNull()
+            }
+        }
+
+        val fundingCount = txList.count { it.type == TransactionType.WALLET_FUNDING }
+
+        val (outcome, summary, needsAdmin) = when {
+            balanceDelta >= 1.0 -> {
+                Triple(
+                    ReconciliationOutcome.BALANCE_CREDITED,
+                    "Reconciliation succeeded: your wallet balance increased by ${Formatters.formatNaira(balanceDelta)} to ${Formatters.formatNaira(syncedBalance)}.",
+                    false
+                )
+            }
+            matchedFromLedger != null && matchedFromLedger.status == TransactionStatus.PENDING -> {
+                Triple(
+                    ReconciliationOutcome.PENDING_PROCESSING,
+                    "Transaction ${matchedFromLedger.reference} (${matchedFromLedger.serviceName}, ${Formatters.formatNaira(matchedFromLedger.amount)}) is currently PENDING confirmation from the payment gateway or provider. If it stays pending after 15 minutes, please escalate to Admin.",
+                    true
+                )
+            }
+            matchedFromLedger != null && (matchedFromLedger.status == TransactionStatus.FAILED || matchedFromLedger.status == TransactionStatus.REVERSED) -> {
+                Triple(
+                    ReconciliationOutcome.FAILED_OR_REVERSED,
+                    "Transaction ${matchedFromLedger.reference} (${matchedFromLedger.serviceName}, ${Formatters.formatNaira(matchedFromLedger.amount)}) is marked ${matchedFromLedger.status.name}. If your wallet or bank was debited without value, contact Admin with this reference for manual reconciliation.",
+                    true
+                )
+            }
+            matchedFromLedger != null -> {
+                Triple(
+                    ReconciliationOutcome.MATCHED_SUCCESS,
+                    "Confirmed on cloud ledger: ${matchedFromLedger.serviceName} (${matchedFromLedger.reference}) for ${Formatters.formatNaira(matchedFromLedger.amount)} is SUCCESS. Current synced balance is ${Formatters.formatNaira(syncedBalance)}.",
+                    false
+                )
+            }
+            cleanRef.isNotBlank() || (expectedAmount != null && expectedAmount > 0.0) -> {
+                val queryLabel = buildString {
+                    if (cleanRef.isNotBlank()) append("ref \"$cleanRef\"")
+                    if (expectedAmount != null && expectedAmount > 0.0) {
+                        if (isNotEmpty()) append(" / ")
+                        append(Formatters.formatNaira(expectedAmount))
+                    }
+                }
+                Triple(
+                    ReconciliationOutcome.NOT_FOUND_NEEDS_ADMIN,
+                    "Cloud wallet and history sync completed (Balance: ${Formatters.formatNaira(syncedBalance)}), but no matching deposit or payment was found for $queryLabel. Please share your bank transfer receipt/session ID with Admin for manual reconciliation.",
+                    true
+                )
+            }
+            else -> {
+                Triple(
+                    ReconciliationOutcome.MATCHED_SUCCESS,
+                    "Wallet and transaction ledger synced cleanly. Current balance: ${Formatters.formatNaira(syncedBalance)} ($fundingCount recent funding record(s) in the last 24 hours). Provide a transaction reference or transfer amount if you need to trace a missing deposit.",
+                    false
+                )
+            }
+        }
+
+        Result.success(
+            ReconciliationReport(
+                outcome = outcome,
+                queryReference = cleanRef,
+                expectedAmount = expectedAmount,
+                previousBalance = previousBalance,
+                syncedBalance = syncedBalance,
+                balanceDelta = balanceDelta,
+                matchedTransaction = matchedFromLedger,
+                recentFundingCount = fundingCount,
+                summary = summary,
+                needsAdminEscalation = needsAdmin
+            )
+        )
+    }
+
+    suspend fun requestBackendAiChat(
+        userMessage: String,
+        systemInstruction: String,
+        context: String,
+        history: List<AiChatHistoryTurnDto>
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        if (now < aiRouterCooldownUntilMillis) {
+            return@withContext Result.failure(IllegalStateException("Backend AI router endpoint unavailable; falling back."))
+        }
+
+        val activeUser = _currentUser.value
+            ?: return@withContext Result.failure(IllegalStateException("No active user session."))
+        val bearer = activeBearerToken()
+
+        val response = withTimeoutOrNull(18_000L) {
+            runCatching {
+                backendApi.chatWithAiRouter(
+                    bearer = bearer,
+                    userIdHeader = activeUser.uid,
+                    body = AiServerChatRequest(
+                        userMessage = userMessage,
+                        systemInstruction = systemInstruction,
+                        context = context,
+                        history = history
+                    )
+                )
+            }.getOrNull()
+        } ?: return@withContext Result.failure(java.io.IOException("Backend AI router timed out or unreachable."))
+
+        if (!response.isSuccessful) {
+            if (response.code() == 404 || response.code() == 501) {
+                aiRouterCooldownUntilMillis = System.currentTimeMillis() + 5L * 60L * 1000L
+            }
+            return@withContext Result.failure(
+                IllegalStateException("Backend AI router returned HTTP ${response.code()}.")
+            )
+        }
+
+        val body = response.body()
+        val dataObj = body?.obj("data", "result")
+        val reply = body?.str("reply", "text", "message", "answer", "content")
+            ?: dataObj?.str("reply", "text", "message", "answer", "content")
+
+        val clean = reply?.trim().orEmpty()
+        if (clean.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("Backend AI router returned empty reply."))
+        }
+        Result.success(clean)
+    }
+
     fun updateCacApplicationStatus(appId: String, status: String) {
         val comment = if (status == "APPROVED") "Approved by SmartLink Compliance Desk" else "Requires additional documentation"
         db.updateCacStatus(appId, status, comment)
@@ -4354,5 +4585,12 @@ class SmartLinkRepository(context: Context) {
             elem.str("error", "message", "error_description", "msg") ?: fallback
         }.getOrDefault(fallback)
         return sanitizeUserMessage(msg)
+    }
+
+    private fun isNetworkConnected(context: Context): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 }

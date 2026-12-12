@@ -271,3 +271,27 @@ data class ActivityEvent(
     val reference: String = "",
     val createdAt: Long = System.currentTimeMillis()
 )
+
+@Serializable
+enum class ReconciliationOutcome {
+    BALANCE_CREDITED,
+    MATCHED_SUCCESS,
+    PENDING_PROCESSING,
+    FAILED_OR_REVERSED,
+    NOT_FOUND_NEEDS_ADMIN
+}
+
+@Serializable
+data class ReconciliationReport(
+    val outcome: ReconciliationOutcome,
+    val queryReference: String = "",
+    val expectedAmount: Double? = null,
+    val previousBalance: Double,
+    val syncedBalance: Double,
+    val balanceDelta: Double,
+    val matchedTransaction: WalletTransaction? = null,
+    val recentFundingCount: Int = 0,
+    val summary: String,
+    val needsAdminEscalation: Boolean,
+    val checkedAt: Long = System.currentTimeMillis()
+)

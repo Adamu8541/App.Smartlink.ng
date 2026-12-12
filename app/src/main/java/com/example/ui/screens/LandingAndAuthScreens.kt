@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -130,22 +132,28 @@ fun LandingScreen(
     val heroSlides = remember {
         listOf(
             HeroSlide(
-                drawableRes = R.drawable.img_hero_portal,
-                tag = "Identity & Slips",
-                caption = "Instant NIN, BVN & Premium ID Cards",
-                contentDescription = "SmartLink NG NIN, BVN, Data, Airtime, Electricity, Exam PINs and CAC services"
+                drawableRes = R.drawable.img_hero_slide_1_1797046614616,
+                tag = "Mobile App",
+                caption = "Smart Link NG App — Access all your digital services anytime, anywhere",
+                contentDescription = "Smart Link NG App showing NIN Services, BVN Services, Airtime Recharge, and Data Subscription"
             ),
             HeroSlide(
-                drawableRes = R.drawable.img_slide_corporate,
-                tag = "Corporate & Legal",
-                caption = "CAC Incorporation, Tax ID, SCUML & Affidavits",
-                contentDescription = "CAC Business Name and Limited Company Incorporation with Tax ID and SCUML"
+                drawableRes = R.drawable.img_hero_slide_2_1797046615172,
+                tag = "All in One Place",
+                caption = "Access, Pay & Get Started with NIN, BVN, Airtime, Data & Business Services",
+                contentDescription = "Smart Link NG Your Digital Partner for NIN & BVN, Airtime & Data, and Business Services"
             ),
             HeroSlide(
-                drawableRes = R.drawable.img_slide_utilities,
-                tag = "VTU, Bills & Wallet",
-                caption = "Cheap SME Data, DisCo Power Tokens & Exam PINs",
-                contentDescription = "Naira Wallet for instant SME Data, Electricity Tokens, Cable TV and Exam PINs"
+                drawableRes = R.drawable.img_hero_slide_3_1797046615872,
+                tag = "Trusted Platform",
+                caption = "Fast, Secure & Reliable Digital Services Platform",
+                contentDescription = "Smart Link NG Fast, Secure, Reliable digital services including NIN, BVN, Airtime, and Data"
+            ),
+            HeroSlide(
+                drawableRes = R.drawable.img_hero_slide_4_1797046626985,
+                tag = "Fast • Secure • Reliable",
+                caption = "Your Trusted Digital Services Platform",
+                contentDescription = "Happy Smart Link NG user with smartphone and laptop — Fast, Secure, Reliable digital services platform"
             )
         )
     }
@@ -154,7 +162,7 @@ fun LandingScreen(
 
     LaunchedEffect(pagerState) {
         while (true) {
-            delay(4000L)
+            delay(3500L)
             if (!pagerState.isScrollInProgress) {
                 val nextPage = (pagerState.currentPage + 1) % heroSlides.size
                 pagerState.animateScrollToPage(nextPage)
@@ -168,134 +176,210 @@ fun LandingScreen(
             .background(MaterialTheme.colorScheme.background),
         contentAlignment = Alignment.TopCenter
     ) {
-        val isShortViewport = maxHeight < 500.dp
+        val isWideViewport = maxWidth >= 600.dp
         val isCompactWidth = maxWidth <= 460.dp
 
-        val outerModifier = Modifier
-            .widthIn(max = 680.dp)
-            .fillMaxSize()
-            .let { base ->
-                if (isShortViewport) base.verticalScroll(rememberScrollState()) else base
-            }
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-
         Column(
-            modifier = outerModifier,
+            modifier = Modifier
+                .widthIn(max = if (isWideViewport) 880.dp else 520.dp)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.Start,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "SmartLink NG",
+                    text = "Smart Link NG",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary
                 )
-                OutlinedButton(
-                    onClick = onSignInClick,
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("landing_top_signin_button")
-                ) {
-                    Text("Sign In", maxLines = 1, softWrap = false)
-                }
-            }
-
-            // Single-Screen Adaptive Hero Card
-            val cardModifier = if (isShortViewport) {
-                Modifier.fillMaxWidth()
-            } else {
-                Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
             }
 
             Card(
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = NavyPrimary),
-                modifier = cardModifier
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    modifier = if (isShortViewport) Modifier.fillMaxWidth() else Modifier.fillMaxSize()
-                ) {
-                    val pagerBoxModifier = if (isShortViewport) {
-                        Modifier
-                            .fillMaxWidth()
-                            .height(210.dp)
-                            .background(NavyDeep)
-                    } else {
-                        Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .background(NavyDeep)
-                    }
-
-                    Box(modifier = pagerBoxModifier) {
-                        HorizontalPager(
-                            state = pagerState,
+                if (isWideViewport) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .testTag("landing_hero_pager")
-                        ) { page ->
-                            val slide = heroSlides[page]
-                            Box(modifier = Modifier.fillMaxSize()) {
+                                .weight(1f)
+                                .aspectRatio(896f / 1200f)
+                                .background(NavyPrimary)
+                        ) {
+                            HorizontalPager(
+                                state = pagerState,
+                                pageSpacing = 0.dp,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("landing_hero_pager")
+                            ) { page ->
+                                val slide = heroSlides[page]
                                 Image(
                                     painter = painterResource(id = slide.drawableRes),
                                     contentDescription = slide.contentDescription,
-                                    contentScale = if (isCompactWidth) ContentScale.Crop else ContentScale.Fit,
+                                    contentScale = ContentScale.Crop,
                                     alignment = Alignment.Center,
                                     modifier = Modifier.fillMaxSize()
                                 )
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(
-                                            Brush.verticalGradient(
-                                                0.62f to Color.Transparent,
-                                                1.0f to NavyDeep.copy(alpha = 0.88f)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .width(24.dp)
+                                    .fillMaxHeight()
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            colors = listOf(Color.Transparent, NavyPrimary)
+                                        )
+                                    )
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 20.dp, vertical = 18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.Start),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                heroSlides.forEachIndexed { index, _ ->
+                                    val isSelected = pagerState.currentPage == index
+                                    val dotWidth by animateDpAsState(
+                                        targetValue = if (isSelected) 22.dp else 8.dp,
+                                        label = "hero_dot_width"
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .height(8.dp)
+                                            .width(dotWidth)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (isSelected) GoldAccent else Color.White.copy(alpha = 0.45f)
                                             )
-                                        )
-                                )
-                                Column(
+                                            .clickable {
+                                                pagerScope.launch {
+                                                    pagerState.animateScrollToPage(index)
+                                                }
+                                            }
+                                            .testTag("landing_slide_indicator_$index")
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Nigeria's All-in-One Identity, Corporate & Utility Portal",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Verify NIN & BVN profiles, generate Premium slips, incorporate CAC businesses, buy VTU data, power tokens, and exam PINs from one Naira wallet.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.86f)
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = onRegisterClick,
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.6f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                                     modifier = Modifier
-                                        .align(Alignment.BottomStart)
-                                        .padding(start = 16.dp, end = 16.dp, bottom = 30.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("landing_get_started_button")
                                 ) {
-                                    Surface(
-                                        color = NavyPrimary,
-                                        border = BorderStroke(1.dp, GoldAccent),
-                                        shape = RoundedCornerShape(50)
-                                    ) {
-                                        Text(
-                                            text = slide.tag,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = GoldAccent,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
-                                        )
-                                    }
                                     Text(
-                                        text = slide.caption,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 2,
+                                        text = "Create Account",
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = onSignInClick,
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.6f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("landing_signin_button")
+                                ) {
+                                    Text(
+                                        text = "Login",
+                                        maxLines = 1,
+                                        softWrap = false,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
                         }
+                    }
+                } else {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        // Exact 896:1200 image aspect ratio eliminates side gaps, borders, and cropping
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(896f / 1200f)
+                                .background(NavyPrimary)
+                        ) {
+                            HorizontalPager(
+                                state = pagerState,
+                                pageSpacing = 0.dp,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("landing_hero_pager")
+                            ) { page ->
+                                val slide = heroSlides[page]
+                                Image(
+                                    painter = painterResource(id = slide.drawableRes),
+                                    contentDescription = slide.contentDescription,
+                                    contentScale = ContentScale.Crop,
+                                    alignment = Alignment.Center,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+
+                            // Soft bottom fade melts the bottom edge smoothly into the card surface
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .height(22.dp)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colors = listOf(Color.Transparent, NavyPrimary)
+                                        )
+                                    )
+                            )
+                        }
 
                         Row(
                             modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                .fillMaxWidth()
+                                .padding(top = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             heroSlides.forEachIndexed { index, _ ->
@@ -310,7 +394,7 @@ fun LandingScreen(
                                         .width(dotWidth)
                                         .clip(CircleShape)
                                         .background(
-                                            if (isSelected) GoldAccent else Color.White.copy(alpha = 0.55f)
+                                            if (isSelected) GoldAccent else Color.White.copy(alpha = 0.45f)
                                         )
                                         .clickable {
                                             pagerScope.launch {
@@ -321,67 +405,67 @@ fun LandingScreen(
                                 )
                             }
                         }
-                    }
 
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "Nigeria's All-in-One Identity, Corporate & Utility Portal",
-                            style = if (isCompactWidth) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "Verify NIN & BVN profiles, generate Premium slips, incorporate CAC businesses, buy VTU data, power tokens, and exam PINs from one Naira wallet.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.86f),
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            OutlinedButton(
-                                onClick = onRegisterClick,
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.6f)),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("landing_get_started_button")
+                            Text(
+                                text = "Nigeria's All-in-One Identity, Corporate & Utility Portal",
+                                style = if (isCompactWidth) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Verify NIN & BVN profiles, generate Premium slips, incorporate CAC businesses, buy VTU data, power tokens, and exam PINs from one Naira wallet.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.86f),
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Text(
-                                    text = "Create Account",
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = onSignInClick,
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.6f)),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("landing_signin_button")
-                            ) {
-                                Text(
-                                    text = "Login",
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                OutlinedButton(
+                                    onClick = onRegisterClick,
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.6f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("landing_get_started_button")
+                                ) {
+                                    Text(
+                                        text = "Create Account",
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = onSignInClick,
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.6f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("landing_signin_button")
+                                ) {
+                                    Text(
+                                        text = "Login",
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
@@ -468,7 +552,7 @@ fun AuthScreen(
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                 }
                 Text(
-                    text = "SmartLink NG",
+                    text = "Smart Link NG",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary

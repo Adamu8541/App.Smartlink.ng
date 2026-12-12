@@ -491,3 +491,17 @@ object JsonExtract {
         return obj.str("error", "message", "error_description", "msg") ?: fallback
     }
 }
+
+@Serializable
+data class AiChatHistoryTurnDto(
+    val role: String,
+    val text: String
+)
+
+@Serializable
+data class AiServerChatRequest(
+    val userMessage: String,
+    val systemInstruction: String,
+    val context: String,
+    val history: List<AiChatHistoryTurnDto> = emptyList()
+)

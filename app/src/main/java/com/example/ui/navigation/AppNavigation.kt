@@ -19,12 +19,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -68,6 +70,7 @@ import com.example.ui.components.TransactionReceiptDialog
 import com.example.ui.theme.GoldAccent
 import com.example.ui.theme.NavyPrimary
 import com.example.ui.components.VerificationSlipDialog
+import com.example.ui.screens.AiAssistantScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BillPaymentScreen
 import com.example.ui.screens.DashboardScreen
@@ -99,6 +102,7 @@ sealed interface Route {
     @Serializable data object Security : Route
     @Serializable data object LegalCenter : Route
     @Serializable data class LegalDetail(val docId: String) : Route
+    @Serializable data object AiAssistant : Route
 }
 
 private data class TopNavItem(
@@ -181,7 +185,8 @@ fun AppNavigation(viewModel: SmartLinkViewModel) {
     val isAuthFlowRoute = currentDest?.hasRoute<Route.Landing>() == true ||
         currentDest?.hasRoute<Route.Auth>() == true ||
         currentDest?.hasRoute<Route.ForgotPassword>() == true
-    val showAppChrome = currentUser != null && !isAuthFlowRoute
+    val isAiAssistantRoute = currentDest?.hasRoute<Route.AiAssistant>() == true
+    val showAppChrome = currentUser != null && !isAuthFlowRoute && !isAiAssistantRoute
 
     LaunchedEffect(currentUser, isAuthFlowRoute) {
         if (currentUser == null && currentDest != null && !isAuthFlowRoute) {
@@ -211,6 +216,27 @@ fun AppNavigation(viewModel: SmartLinkViewModel) {
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(snackbarHostState) },
+            floatingActionButton = {
+                if (showAppChrome && currentDest?.hasRoute<Route.Dashboard>() == true) {
+                    ExtendedFloatingActionButton(
+                        onClick = {
+                            textToolbar.hide()
+                            focusManager.clearFocus(force = true)
+                            navController.navigate(Route.AiAssistant)
+                        },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Default.AutoAwesome,
+                                contentDescription = "Open Smart Link AI Assistant"
+                            )
+                        },
+                        text = { Text("Ask AI") },
+                        containerColor = NavyPrimary,
+                        contentColor = GoldAccent,
+                        modifier = Modifier.testTag("dashboard_ai_fab")
+                    )
+                }
+            },
             bottomBar = {
                 if (showAppChrome && !useNavRail) {
                     NavigationBar {
@@ -386,6 +412,18 @@ fun AppNavigation(viewModel: SmartLinkViewModel) {
                             val args = entry.toRoute<Route.LegalDetail>()
                             LegalDetailScreen(
                                 docId = args.docId,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable<Route.AiAssistant> {
+                            AiAssistantScreen(
+                                viewModel = viewModel,
+                                onOpenService = { service -> navigateToService(service, navController) },
+                                onOpenBills = { cat, prov -> navController.navigate(Route.Bills(cat, prov)) },
+                                onOpenWalletFunding = { navController.navigate(Route.WalletFunding) },
+                                onOpenHistory = { navigateTopLevel(Route.History) },
+                                onOpenLegal = { navController.navigate(Route.LegalCenter) },
                                 onBack = { navController.popBackStack() }
                             )
                         }

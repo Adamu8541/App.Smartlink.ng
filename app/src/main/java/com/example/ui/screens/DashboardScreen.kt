@@ -459,7 +459,7 @@ fun DashboardScreen(
             }
         }
 
-        item { Spacer(Modifier.height(12.dp)) }
+        item { Spacer(Modifier.height(80.dp)) }
     }
 }
 

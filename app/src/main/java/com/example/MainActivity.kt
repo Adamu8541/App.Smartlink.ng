@@ -11,6 +11,7 @@ import com.example.ui.SmartLinkViewModel
 import com.example.ui.components.ProvideSafeTextToolbar
 import com.example.ui.navigation.AppNavigation
 import com.example.ui.theme.SmartLinkTheme
+import com.example.util.configureAppCheck
 
 class MainActivity : FragmentActivity() {
 
@@ -18,6 +19,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
         setContent {
             val isDarkMode by viewModel.isDarkMode.collectAsStateWithLifecycle()

@@ -2,8 +2,13 @@ package com.example.ui
 
 import android.app.Application
 import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.AiChatMessage
+import com.example.ai.AiChatUiState
+import com.example.ai.AiSuggestedAction
+import com.example.ai.SmartLinkAiAgent
 import com.example.data.CatalogData
 import com.example.data.SmartLinkRepository
 import com.example.model.ActivityEvent
@@ -12,6 +17,7 @@ import com.example.model.BillPlan
 import com.example.model.BillProvider
 import com.example.model.CacFilingApplication
 import com.example.model.CustomerValidationInfo
+import com.example.model.ReconciliationReport
 import com.example.model.ServiceItem
 import com.example.model.UserProfile
 import com.example.model.VerificationRecord
@@ -21,12 +27,15 @@ import com.example.model.WalletTransaction
 import com.example.network.CloudSyncState
 import com.example.util.BiometricAuthHelper
 import com.example.util.PdfExportHelper
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 data class DownloadedSlipModalState(
     val record: VerificationRecord,
@@ -88,6 +97,26 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _customBackendProvidersOnly = MutableStateFlow(repository.isCustomBackendProvidersOnly())
     val customBackendProvidersOnly: StateFlow<Boolean> = _customBackendProvidersOnly.asStateFlow()
+
+    private val aiAgent = SmartLinkAiAgent()
+
+    private val _aiMessages = MutableStateFlow<List<AiChatMessage>>(emptyList())
+    val aiMessages: StateFlow<List<AiChatMessage>> = _aiMessages.asStateFlow()
+
+    private val _aiUiState = MutableStateFlow<AiChatUiState>(AiChatUiState.Idle)
+    val aiUiState: StateFlow<AiChatUiState> = _aiUiState.asStateFlow()
+
+    private val _aiActiveModelLabel = MutableStateFlow(SmartLinkAiAgent.GENERIC_ROUTER_LABEL)
+    val aiActiveModelLabel: StateFlow<String> = _aiActiveModelLabel.asStateFlow()
+
+    private val _aiAutoSwitchNotice = MutableStateFlow<String?>(null)
+    val aiAutoSwitchNotice: StateFlow<String?> = _aiAutoSwitchNotice.asStateFlow()
+
+    private val _lastReconciliationReport = MutableStateFlow<ReconciliationReport?>(null)
+    val lastReconciliationReport: StateFlow<ReconciliationReport?> = _lastReconciliationReport.asStateFlow()
+
+    private val _isReconciling = MutableStateFlow(false)
+    val isReconciling: StateFlow<Boolean> = _isReconciling.asStateFlow()
 
     init {
         repository.consumeStartupSessionExpiredMessage()?.let { msg ->
@@ -158,6 +187,7 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
         _selectedReceiptTx.value = null
         _selectedVerificationRecord.value = null
         _downloadedSlipModal.value = null
+        resetAiChat()
     }
 
     fun toggleBalanceVisibility() {
@@ -582,5 +612,145 @@ class SmartLinkViewModel(application: Application) : AndroidViewModel(applicatio
     fun findServiceById(serviceId: String): ServiceItem {
         return CatalogData.smartLinkServices.firstOrNull { it.id == serviceId }
             ?: CatalogData.smartLinkServices.first()
+    }
+
+    fun resetAiChat() {
+        _aiMessages.value = emptyList()
+        _aiUiState.value = AiChatUiState.Idle
+        _aiActiveModelLabel.value = SmartLinkAiAgent.GENERIC_ROUTER_LABEL
+        _aiAutoSwitchNotice.value = null
+        _lastReconciliationReport.value = null
+    }
+
+    fun dismissAiError() {
+        if (_aiUiState.value is AiChatUiState.Error) {
+            _aiUiState.value = AiChatUiState.Idle
+        }
+    }
+
+    fun sendAiMessage(rawPrompt: String) {
+        val activeUser = currentUser.value ?: return
+        val sanitized = aiAgent.sanitizeUserInput(rawPrompt)
+        if (sanitized.isBlank()) return
+        if (_aiUiState.value is AiChatUiState.Loading || _aiUiState.value is AiChatUiState.Streaming) {
+            return
+        }
+
+        val userMsg = AiChatMessage(
+            id = "ai-u-${UUID.randomUUID()}",
+            isUser = true,
+            text = sanitized
+        )
+        val priorHistory = _aiMessages.value
+        _aiMessages.value = priorHistory + userMsg
+        _aiAutoSwitchNotice.value = null
+        _aiUiState.value = AiChatUiState.Loading(_aiActiveModelLabel.value)
+
+        viewModelScope.launch {
+            try {
+                val contextText = aiAgent.buildSanitizedContext(
+                    user = activeUser,
+                    virtualAccount = repository.getVirtualAccount(activeUser),
+                    transactions = transactions.value,
+                    verifications = verifications.value,
+                    filings = cacApplications.value,
+                    lastReconciliation = _lastReconciliationReport.value
+                )
+                val outcome = aiAgent.streamReply(
+                    historyMessages = priorHistory,
+                    sanitizedUserPrompt = sanitized,
+                    sanitizedContext = contextText,
+                    backendChatCaller = repository::requestBackendAiChat,
+                    onRouterState = { routerLabel, _ ->
+                        _aiActiveModelLabel.value = routerLabel
+                        _aiAutoSwitchNotice.value = null
+                        _aiUiState.value = AiChatUiState.Loading(routerLabel)
+                    },
+                    onPartialText = { partial, routerLabel ->
+                        _aiActiveModelLabel.value = routerLabel
+                        _aiUiState.value = AiChatUiState.Streaming(partial, routerLabel)
+                    }
+                )
+                val botMsg = AiChatMessage(
+                    id = "ai-m-${UUID.randomUUID()}",
+                    isUser = false,
+                    text = outcome.cleanText,
+                    actions = outcome.actions,
+                    modelLabel = null,
+                    switchedFromModel = null
+                )
+                _aiMessages.value = _aiMessages.value + botMsg
+                _aiUiState.value = AiChatUiState.Idle
+            } catch (e: TimeoutCancellationException) {
+                Log.e("SmartLinkViewModel", "Smart Link AI chat timed out", e)
+                _aiUiState.value = AiChatUiState.Error(
+                    "Smart Link AI timed out. Please try again or contact Admin via WhatsApp (${SmartLinkAiAgent.ADMIN_WHATSAPP_DISPLAY}) or Email (${SmartLinkAiAgent.ADMIN_EMAIL})."
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("SmartLinkViewModel", "Smart Link AI chat generation failed", e)
+                val rawErr = e.localizedMessage?.trim().orEmpty()
+                val safeErr = rawErr
+                    .replace(Regex("(?i)models/gemini-[a-z0-9.\\-]+"), "Smart Link AI")
+                    .replace(Regex("(?i)\\bgemini(?:\\s+[0-9.]+(?:\\s+[a-z\\-]+)*)?\\b"), "Smart Link AI")
+                    .replace(Regex("(?i)\\bfirebase\\s+ai\\b"), "Smart Link AI")
+                _aiUiState.value = AiChatUiState.Error(
+                    safeErr.ifBlank {
+                        "Unable to reach Smart Link AI right now. You can chat with Admin on WhatsApp (${SmartLinkAiAgent.ADMIN_WHATSAPP_DISPLAY}) or Email (${SmartLinkAiAgent.ADMIN_EMAIL})."
+                    }
+                )
+            }
+        }
+    }
+
+    fun runPaymentReconciliation(
+        reference: String? = null,
+        expectedAmount: Double? = null,
+        postToAiChat: Boolean = true
+    ) {
+        if (_isReconciling.value) return
+        _isReconciling.value = true
+        viewModelScope.launch {
+            try {
+                val res = repository.reconcilePaymentOrTransfer(reference, expectedAmount)
+                res.onSuccess { report ->
+                    _lastReconciliationReport.value = report
+                    _statusMessage.value = report.summary
+                    if (postToAiChat) {
+                        val actions = buildList {
+                            if (report.needsAdminEscalation) {
+                                add(AiSuggestedAction.ContactAdmin)
+                            }
+                            add(AiSuggestedAction.OpenWalletFunding)
+                            add(AiSuggestedAction.OpenHistory)
+                        }
+                        val msg = AiChatMessage(
+                            id = "ai-rec-${UUID.randomUUID()}",
+                            isUser = false,
+                            text = report.summary,
+                            actions = actions,
+                            reconciliationReport = report,
+                            modelLabel = "Live Cloud Ledger"
+                        )
+                        _aiMessages.value = _aiMessages.value + msg
+                    }
+                }.onFailure { err ->
+                    val errText = err.message ?: "Unable to complete payment reconciliation right now."
+                    _statusMessage.value = errText
+                    if (postToAiChat) {
+                        _aiMessages.value = _aiMessages.value + AiChatMessage(
+                            id = "ai-rec-err-${UUID.randomUUID()}",
+                            isUser = false,
+                            text = "$errText\n\nIf your transfer was debited and remains unresolved, contact Admin via WhatsApp (${SmartLinkAiAgent.ADMIN_WHATSAPP_DISPLAY}) or Email (${SmartLinkAiAgent.ADMIN_EMAIL}).",
+                            actions = listOf(AiSuggestedAction.ContactAdmin),
+                            modelLabel = "Live Cloud Ledger"
+                        )
+                    }
+                }
+            } finally {
+                _isReconciling.value = false
+            }
+        }
     }
 }
